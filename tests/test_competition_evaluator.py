@@ -405,3 +405,17 @@ class TestLoadProblemsValidation:
         path.write_text(json.dumps(good) + "\n" + json.dumps(record) + "\n", encoding="utf-8")
         with pytest.raises(ValueError, match=f"record 1 .*{message}"):
             _load_problems(path)
+
+
+def test_load_problems_reads_an_object_with_a_problems_list(tmp_path: Path):
+    path = tmp_path / "problems.json"
+    record = {"equation_1_id": 1, "equation_2_id": 2, "answer": False}
+    path.write_text(json.dumps({"count": 1, "problems": [record]}, indent=2), encoding="utf-8")
+    assert _load_problems(path) == [{"hypothesis_id": 1, "target_id": 2, "answer": False}]
+
+
+def test_load_problems_reads_a_single_jsonl_record(tmp_path: Path):
+    path = tmp_path / "problems.jsonl"
+    record = {"hypothesis_id": 1, "target_id": 2, "answer": True}
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert _load_problems(path) == [record]

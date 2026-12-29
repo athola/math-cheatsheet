@@ -136,7 +136,8 @@ All notable changes to this project will be documented in this file.
 - `lean_bridge.counterexample_to_lean`; use
   `counterexample_to_lean_theorem`
 - `data/equations.txt`, a copy of `research/data/etp/equations.txt`
-- The `--cheatsheet` option of `competition_sim.py`, which had no effect
+- The `--cheatsheet` option of `competition_sim.py`, which had no effect.
+  The new `--no-oracle-labels` measures accuracy without the answer key
 - The unused `compute_accuracy_metrics` and `find_property_correlations`
 - The unused `timeout_seconds` and `progress_callback` parameters of the
   counterexample generator

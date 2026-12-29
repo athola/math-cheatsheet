@@ -63,7 +63,13 @@ The oracle labels are the collapse set and the equivalence classes, and
 both are computed from the implication matrix itself. The first figure
 therefore measures how well the procedure compresses a known answer key.
 The second is the one to compare with a solver that has not seen the
-answers. Neither figure measures an LLM reading the cheatsheet.
+answers. Neither figure measures an LLM reading the cheatsheet. To check
+them on a random sample:
+
+```bash
+python scripts/competition_sim.py --n 50000 --out /tmp/sim.json
+python scripts/competition_sim.py --n 50000 --out /tmp/sim.json --no-oracle-labels
+```
 
 The full run gave no false TRUE. All 784,914 errors are implications the
 procedure could not prove and answered FALSE by default.

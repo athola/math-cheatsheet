@@ -117,11 +117,16 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=PROJECT_ROOT / "research" / "data" / "etp" / "equations.txt",
     )
+    parser.add_argument(
+        "--no-oracle-labels",
+        action="store_true",
+        help="Do not give the procedure the labels computed from the matrix.",
+    )
     args = parser.parse_args(argv)
 
     oracle = ImplicationOracle(args.oracle)
     equations = ETPEquations(args.equations)
-    procedure = DecisionProcedure(equations, oracle)
+    procedure = DecisionProcedure(equations, None if args.no_oracle_labels else oracle)
 
     rng = random.Random(args.seed)
     pairs = sample_pairs(oracle, args.n, rng)
@@ -147,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     result = {
         "n": args.n,
         "seed": args.seed,
+        "oracle_labels": not args.no_oracle_labels,
         "correct": correct,
         "accuracy": correct / args.n,
         "ci95_low": low,

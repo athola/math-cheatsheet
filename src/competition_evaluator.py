@@ -244,12 +244,18 @@ class CompetitionEvaluator:
 
 
 def _load_problems(path: Path) -> list[dict]:
-    """Load problems from JSONL or JSON format, normalizing field names."""
+    """Load problems from JSONL, a JSON array or an object with a "problems" list."""
     content = path.read_text(encoding="utf-8").strip()
 
-    # Try JSON array first
-    if content.startswith("["):
-        raw = json.loads(content)
+    try:
+        document = json.loads(content)
+    except json.JSONDecodeError:
+        document = None  # several documents, so JSONL
+
+    if isinstance(document, list):
+        raw = document
+    elif isinstance(document, dict) and "problems" in document:
+        raw = document["problems"]
     else:
         # JSONL: one JSON object per line
         raw = []

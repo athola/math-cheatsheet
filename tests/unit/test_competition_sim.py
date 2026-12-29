@@ -231,3 +231,25 @@ class TestMainIntegration:
         b = json.loads(out_b.read_text(encoding="utf-8"))
         assert a["seed"] == 0
         assert a["per_problem"] == b["per_problem"]
+
+    @pytest.mark.unit
+    def test_no_oracle_labels_hides_the_matrix_from_the_procedure(
+        self, tmp_path, monkeypatch, synthetic_oracle_csv, synthetic_equations_file
+    ):
+        """The matrix still supplies the answers, but not the procedure's labels."""
+        seen = []
+        real = sim.DecisionProcedure
+
+        def spy(equations, oracle=None):
+            seen.append(oracle)
+            return real(equations, oracle)
+
+        monkeypatch.setattr(sim, "DecisionProcedure", spy)
+        common = ["--oracle", str(synthetic_oracle_csv), "--n", "5"]
+        common += ["--equations", str(synthetic_equations_file), "--out", str(tmp_path / "r.json")]
+        sim.main(common)
+        assert json.loads((tmp_path / "r.json").read_text())["oracle_labels"] is True
+        sim.main([*common, "--no-oracle-labels"])
+        assert json.loads((tmp_path / "r.json").read_text())["oracle_labels"] is False
+        assert seen[0] is not None
+        assert seen[1] is None
