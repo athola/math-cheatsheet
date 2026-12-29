@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: ruff check src/ tests/ experiments/ tla/python/
+      - run: ruff check src/ tests/ scripts/ experiments/ tla/python/
       - run: mypy src/ --ignore-missing-imports
 
   python-test:
@@ -48,7 +48,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: pip install -e ".[dev]" maturin
       - run: cd rust && maturin build --release && pip install target/wheels/*.whl
+      # The tests skip when the extension is missing, so check it here.
+      - run: python -c "import magma_core"
+      - name: Install Lean
+        # The tests run `lean` from outside lean/, where lean-toolchain has no
+        # effect, so make the pinned version elan's default.
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/elan-init.sh" https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain "$(cat lean/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # Downloads the toolchain, so the first test doesn't time out doing it.
+      - run: lean --version
       - run: PYTHONPATH=src:tla/python pytest tests/ -v -m cross_language
+        env:
+          REQUIRE_LEAN: "1"
 
   accuracy-gate:
     # Regression #23: fail the build if the decision procedure accuracy

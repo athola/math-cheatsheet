@@ -30,7 +30,8 @@ build-rust: ## Build Rust PyO3 extension (magma_core)
 
 .PHONY: install-rust
 install-rust: ## Build and install Rust extension into venv
-	cd rust && $(PYTHON) -m pip install --quiet maturin && maturin develop --release
+	@command -v cargo >/dev/null || { echo "error: cargo not found (install Rust toolchain)"; exit 1; }
+	cd rust && "$(CURDIR)/$(PYTHON)" -m pip install --quiet maturin && "$(CURDIR)/$(PYTHON)" -m maturin develop --release
 
 .PHONY: lean-check
 lean-check: ## Check Lean 4 formal proofs
@@ -63,12 +64,12 @@ test-invariants: test-property test-cross-language test-rust ## Run all invarian
 
 .PHONY: lint
 lint: ## Lint Python source with ruff
-	$(RUFF) check src/ tests/ experiments/ tla/python/
+	$(RUFF) check src/ tests/ scripts/ experiments/ tla/python/
 
 .PHONY: format
 format: ## Auto-format Python source with ruff
-	$(RUFF) format src/ tests/ experiments/ tla/python/
-	$(RUFF) check --fix src/ tests/ experiments/ tla/python/
+	$(RUFF) format src/ tests/ scripts/ experiments/ tla/python/
+	$(RUFF) check --fix src/ tests/ scripts/ experiments/ tla/python/
 
 .PHONY: typecheck
 typecheck: ## Run mypy type checking
@@ -217,7 +218,7 @@ tla-setup: ## Download TLA+ tools (tla2tools.jar)
 	bash scripts/setup_tla_tools.sh
 
 .PHONY: tla-check
-tla-check: ## Run TLC model checker on all TLA+ modules
+tla-check: ## Run TLC on the size-2 magma specification
 	$(PYTHON) scripts/run_tla_checks.py
 
 .PHONY: tla-check-verbose

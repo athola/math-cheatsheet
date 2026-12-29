@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 
 import pytest
+from lean_toolchain import require_lean
 
 from equation_analyzer import CANONICAL_MAGMAS
 from lean_bridge import counterexample_to_lean_theorem
@@ -146,8 +146,7 @@ class TestLeanE2EVerification:
         table: list[list[int]],
         tmp_path,
     ):
-        if shutil.which("lean") is None:
-            pytest.skip("lean toolchain not installed; skipping cross-language e2e")
+        require_lean()
 
         lean_src = counterexample_to_lean_theorem(
             h_text=h_text,
