@@ -30,7 +30,7 @@ TOOLS_JAR = PROJECT_ROOT / "tla" / "tools" / "tla2tools.jar"
 class TLCResult:
     """One TLC run outcome.
 
-    Frozen so aggregated result lists are effectively read-only (#43/I4).
+    Frozen so aggregated result lists are effectively read-only (#43).
     The ``warnings`` list remains mutable by Python semantics — the freeze
     is on the record's identity, not the contents of its list fields.
     """
@@ -138,8 +138,10 @@ def parse_tlc_output(module: str, output: str, returncode: int, elapsed: float) 
         ]
         message = "; ".join(error_lines[:3]) if error_lines else f"Exit code {returncode}"
     else:
-        status = "pass"
-        message = "Completed"
+        # Exit code 0 alone proves nothing: with no completion message we cannot
+        # tell whether TLC checked the model at all.
+        status = "error"
+        message = "TLC exited with code 0 but did not report a completed check"
 
     # Extract state counts.
     states_found = 0
@@ -162,14 +164,10 @@ def parse_tlc_output(module: str, output: str, returncode: int, elapsed: float) 
     )
 
 
-# Modules to check with their corresponding .cfg files (if any)
-MODULES_TO_CHECK = [
-    ("Magma", None),
-    ("MagmaModel", "MagmaModel.cfg"),
-    ("EquationChecking", "EquationChecking.cfg"),
-    ("InvariantCheck", None),
-    ("TEST_MODEL", None),
-]
+# Modules to check with their .cfg files. Only Size2Check has something for TLC
+# to run: Magma and Invariants just define operators, and the other modules are
+# sketches that do not parse.
+MODULES_TO_CHECK: list[tuple[str, str | None]] = [("Size2Check", "Size2Check.cfg")]
 
 
 def run_all_checks(timeout: int = 120, verbose: bool = False) -> list[TLCResult]:

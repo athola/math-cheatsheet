@@ -333,7 +333,8 @@ def load_training_set(
     Returns ``None`` when the file does not exist so callers can fall back to
     the curated ``KNOWN_PROBLEMS``. Supports JSONL or JSON array format with
     the same shape as the competition problems (``equation_1``, ``equation_2``,
-    ``answer``, optional ``difficulty`` / ``id``).
+    ``answer``, optional ``difficulty`` / ``id``). Raises ``ValueError`` if an
+    answer is not a JSON boolean, because ``bool("FALSE")`` is ``True``.
 
     Regression #33: previously the harness was limited to 24 hand-curated
     problems, which was too small a sample to catch accuracy regressions on
@@ -360,8 +361,10 @@ def load_training_set(
         ans = rec.get("answer")
         if h is None or t is None or ans is None:
             continue
+        if not isinstance(ans, bool):
+            raise ValueError(f"Training record has a non-boolean 'answer': {rec!r}")
         label = str(rec.get("id") or rec.get("label") or rec.get("difficulty") or "training")
-        problems.append((h, t, bool(ans), label))
+        problems.append((h, t, ans, label))
     return problems or None
 
 
@@ -725,7 +728,8 @@ def main(argv: list[str] | None = None) -> int:
     report = run_harness(path, angles)
     print_report(report)
 
-    # JSON output to stderr for machine consumption
+    # JSON output to stdout for machine consumption / piping, appended after the
+    # human-readable report.
     if "--json" in args:
         # Serialize with fallback for non-serializable fields
         def _ser(obj):

@@ -7,11 +7,13 @@ requiring API keys or network access.
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import llm_evaluator
+from config import EVAL_CACHE_VERSION
 from llm_evaluator import (
     EvalCache,
     compute_cache_key,
@@ -57,9 +59,40 @@ class TestParseVerdict:
     def test_verdict_with_unexpected_value_returns_none(self):
         assert parse_verdict("VERDICT: MAYBE\nREASONING: ...") is None
 
-    def test_multiple_verdict_lines_returns_first(self):
-        response = "VERDICT: TRUE\nVERDICT: FALSE\n"
-        assert parse_verdict(response) is True
+    def test_multiple_verdict_lines_returns_last(self):
+        """A model that quotes the format first gives its answer last."""
+        assert parse_verdict("VERDICT: TRUE\nVERDICT: FALSE\n") is False
+        assert parse_verdict("VERDICT: TRUE or FALSE\nVERDICT: TRUE\n") is True
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            ("VERDICT: NOT TRUE", None),
+            ("VERDICT: UNTRUE", None),
+            ("VERDICT: TRUE or FALSE", None),
+            ("VERDICT: TRUE/FALSE", None),
+            ("VERDICT: **TRUE** or **FALSE**", None),
+            ("VERDICT: must be exactly TRUE or FALSE (in the same line).", None),
+            ("VERDICT: FALSE (it is not TRUE that H implies T)", False),
+            ("VERDICT: TRUE.", True),
+        ],
+    )
+    def test_only_a_leading_whole_word_counts(self, line: str, expected: bool | None):
+        assert parse_verdict(line) is expected
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            ("**VERDICT:** TRUE", True),
+            ("**VERDICT: FALSE**", False),
+            ("**VERDICT**: **FALSE**", False),
+            ("## VERDICT: TRUE", True),
+            ("- `VERDICT: TRUE`", True),
+            ("__VERDICT:__ _TRUE_", True),
+        ],
+    )
+    def test_markdown_around_the_keyword_is_accepted(self, line: str, expected: bool):
+        assert parse_verdict(line) is expected
 
 
 class TestEvaluateWithLLMEnvironmentErrors:
@@ -113,7 +146,7 @@ class TestEvaluateWithLLMEnvironmentErrors:
 
 
 class TestParseVerdictWarnings:
-    """Pin warning emission for the ambiguous-verdict failure mode (#52/M5).
+    """Pin warning emission for the ambiguous-verdict failure mode (#52).
 
     ``parse_verdict`` returns ``None`` for two distinct cases:
     (a) the response has no VERDICT line at all (the LLM did not follow
@@ -171,33 +204,44 @@ class TestComputeCacheKey:
 
     def test_deterministic(self):
         """Same inputs always produce the same key."""
-        key1 = compute_cache_key("cheatsheet", "eq1", "eq2")
-        key2 = compute_cache_key("cheatsheet", "eq1", "eq2")
+        key1 = compute_cache_key("cheatsheet", "eq1", "eq2", model="m")
+        key2 = compute_cache_key("cheatsheet", "eq1", "eq2", model="m")
         assert key1 == key2
 
     def test_different_inputs_different_keys(self):
         """Different inputs produce different keys."""
-        key1 = compute_cache_key("cheatsheet", "eq1", "eq2")
-        key2 = compute_cache_key("cheatsheet", "eq1", "eq3")
+        key1 = compute_cache_key("cheatsheet", "eq1", "eq2", model="m")
+        key2 = compute_cache_key("cheatsheet", "eq1", "eq3", model="m")
         assert key1 != key2
 
     def test_key_is_hex_sha256(self):
         """Key should be a valid 64-char hex string (sha256)."""
-        key = compute_cache_key("cs", "a", "b")
+        key = compute_cache_key("cs", "a", "b", model="m")
         assert len(key) == 64
         int(key, 16)  # should not raise
 
     def test_cheatsheet_change_changes_key(self):
         """Changing cheatsheet content changes the key."""
-        key1 = compute_cache_key("v1", "eq1", "eq2")
-        key2 = compute_cache_key("v2", "eq1", "eq2")
+        key1 = compute_cache_key("v1", "eq1", "eq2", model="m")
+        key2 = compute_cache_key("v2", "eq1", "eq2", model="m")
         assert key1 != key2
 
     def test_order_matters(self):
         """eq1/eq2 order matters (implication is directional)."""
-        key1 = compute_cache_key("cs", "a", "b")
-        key2 = compute_cache_key("cs", "b", "a")
+        key1 = compute_cache_key("cs", "a", "b", model="m")
+        key2 = compute_cache_key("cs", "b", "a", model="m")
         assert key1 != key2
+
+    def test_model_changes_key(self):
+        assert compute_cache_key("cs", "a", "b", model="m1") != compute_cache_key(
+            "cs", "a", "b", model="m2"
+        )
+
+    def test_prompt_template_changes_key(self, monkeypatch):
+        """Editing the prompt must not reuse answers to the old prompt."""
+        before = compute_cache_key("cs", "a", "b", model="m")
+        monkeypatch.setattr(llm_evaluator, "EVAL_PROMPT", "New prompt {equation1}")
+        assert compute_cache_key("cs", "a", "b", model="m") != before
 
 
 class TestEvalCache:
@@ -313,12 +357,12 @@ class TestEvalCache:
         cache.save()
         assert cache_path.exists()
         data = json.loads(cache_path.read_text())
-        assert data["version"] == 1
+        assert data["version"] == EVAL_CACHE_VERSION
         assert "k" in data["entries"]
         assert "stats" in data
 
     def test_cache_version_mismatch_resets(self, tmp_path: Path, caplog):
-        """If cache file has wrong version, start fresh AND warn (regression #50/H8).
+        """If cache file has wrong version, start fresh AND warn (regression #50).
 
         Pre-revision tests only checked ``cache.get("old") is None`` — that
         passes even if the ``logger.warning`` line is removed. caplog pins
@@ -336,7 +380,7 @@ class TestEvalCache:
         ), f"Expected WARNING about version mismatch; got: {caplog.text}"
 
     def test_corrupt_file_handled(self, tmp_path: Path, caplog):
-        """Corrupt JSON file doesn't crash, starts fresh AND warns (regression #50/H8)."""
+        """Corrupt JSON file doesn't crash, starts fresh AND warns (regression #50)."""
         cache_path = tmp_path / "cache.json"
         cache_path.write_text("not valid json{{{")
         with caplog.at_level(logging.WARNING, logger="llm_evaluator"):
@@ -351,7 +395,7 @@ class TestEvalCache:
     def test_missing_entries_key_handled(self, tmp_path: Path, caplog):
         """Cache file missing the 'entries' key warns and resets."""
         cache_path = tmp_path / "cache.json"
-        cache_path.write_text(json.dumps({"version": 1}))  # no 'entries'
+        cache_path.write_text(json.dumps({"version": EVAL_CACHE_VERSION}))  # no 'entries'
         with caplog.at_level(logging.WARNING, logger="llm_evaluator"):
             cache = EvalCache(cache_path)
         assert cache.get("any") is None
@@ -359,6 +403,15 @@ class TestEvalCache:
             record.levelno == logging.WARNING and "entries" in record.message.lower()
             for record in caplog.records
         ), f"Expected WARNING about missing entries; got: {caplog.text}"
+
+
+def test_empty_cache_does_not_overwrite_a_discarded_file(tmp_path: Path):
+    """An aborted run must not wipe the paid replies in an older cache file."""
+    path = tmp_path / "cache.json"
+    old = json.dumps({"version": 1, "entries": {"old": {"predicted": True}}})
+    path.write_text(old)
+    EvalCache(path).save()
+    assert path.read_text() == old
 
 
 class TestEvaluateWithLLMCaching:
@@ -418,7 +471,12 @@ class TestEvaluateWithLLMCaching:
         cache = EvalCache(tmp_path / "cache.json")
 
         # Pre-populate cache
-        key = compute_cache_key(cheatsheet, problems[0]["equation_1"], problems[0]["equation_2"])
+        key = compute_cache_key(
+            cheatsheet,
+            problems[0]["equation_1"],
+            problems[0]["equation_2"],
+            model="claude-sonnet-4-20250514",
+        )
         cache.put(
             key,
             {
@@ -439,6 +497,35 @@ class TestEvaluateWithLLMCaching:
         assert mock_client.messages.create.call_count == 0
         assert result["total"] == 1
         assert result["cache_hits"] == 1
+
+    @patch("llm_evaluator.time.sleep")
+    def test_cache_is_not_shared_between_models(self, mock_sleep, tmp_path):
+        """A reply from one model must not be reported as another model's."""
+        client = MagicMock()
+        client.messages.create.side_effect = [
+            self._make_mock_response("VERDICT: TRUE"),
+            self._make_mock_response("VERDICT: FALSE"),
+        ]
+        cache = EvalCache(tmp_path / "cache.json")
+        problems = self._make_problems()[:1]
+
+        first = llm_evaluator.evaluate_with_llm(problems, "cs", "model-a", None, cache, client)
+        second = llm_evaluator.evaluate_with_llm(problems, "cs", "model-b", None, cache, client)
+
+        assert first["results"][0]["predicted"] is True
+        assert second["cache_hits"] == 0
+        assert second["results"][0]["predicted"] is False
+
+    @patch("llm_evaluator.time.sleep")
+    def test_reply_without_verdict_logs_the_problem_id(self, mock_sleep, caplog):
+        client = MagicMock()
+        client.messages.create.return_value = self._make_mock_response("I am not sure.")
+        problems = [{**self._make_problems()[0], "id": "problem-77"}]
+        with caplog.at_level(logging.WARNING, logger="llm_evaluator"):
+            result = llm_evaluator.evaluate_with_llm(problems, "cs", client=client)
+        assert "problem-77" in caplog.text
+        assert result["unparseable"] == 1
+        assert result["api_errors"] == 0
 
     @patch("llm_evaluator.time.sleep")
     def test_no_cache_flag_bypasses(self, mock_sleep):
@@ -465,7 +552,12 @@ class TestEvaluateWithLLMCaching:
         cache = EvalCache(tmp_path / "cache.json")
 
         # Cache only the first problem
-        key = compute_cache_key(cheatsheet, problems[0]["equation_1"], problems[0]["equation_2"])
+        key = compute_cache_key(
+            cheatsheet,
+            problems[0]["equation_1"],
+            problems[0]["equation_2"],
+            model="claude-sonnet-4-20250514",
+        )
         cache.put(
             key,
             {
@@ -512,8 +604,30 @@ class TestEvaluateWithLLMCaching:
         assert result["token_usage"]["output_tokens"] == 75
 
 
+@pytest.fixture
+def fake_sdk(monkeypatch):
+    """Stand-in for the SDK's exception tree; CI does not install the SDK.
+
+    The API raises subclasses of ``APIStatusError``, never that class itself.
+    """
+
+    class APIError(Exception):
+        pass
+
+    names = ("InternalServerError", "AuthenticationError", "BadRequestError")
+    names += ("NotFoundError", "PermissionDeniedError")
+    status_error = type("APIStatusError", (APIError,), {})
+    sdk = SimpleNamespace(
+        APIError=APIError,
+        APIConnectionError=type("APIConnectionError", (APIError,), {}),
+        **{name: type(name, (status_error,), {}) for name in names},
+    )
+    monkeypatch.setattr(llm_evaluator, "anthropic", sdk)
+    return sdk
+
+
 class TestEvaluateWithLLMAPIErrors:
-    """Regression #43/I6: API errors must increment ``errors`` and not crash."""
+    """Regression #43: API errors must increment ``errors`` and not crash."""
 
     def _make_problems(self):
         return [
@@ -530,22 +644,23 @@ class TestEvaluateWithLLMAPIErrors:
 
     @patch("llm_evaluator.time.sleep")
     def test_api_exception_counts_as_error_and_continues(
-        self, mock_sleep: MagicMock, tmp_path: Path
+        self, mock_sleep: MagicMock, tmp_path: Path, fake_sdk
     ):
         """A raised Anthropic SDK error on one problem doesn't break the loop."""
-        # Use a mock exception class whose __name__ matches an Anthropic SDK error
-        # so that the exception handler classifies it as a recoverable API error.
-        _MockAPIError = type("APIStatusError", (Exception,), {})
-
         mock_client = MagicMock()
-        mock_client.messages.create.side_effect = _MockAPIError("simulated upstream 503")
+        mock_client.messages.create.side_effect = fake_sdk.InternalServerError(
+            "simulated upstream 503"
+        )
 
         cache = EvalCache(tmp_path / "cache.json")
         problems = self._make_problems()
 
-        result = llm_evaluator.evaluate_with_llm(
-            problems, "cheatsheet", cache=cache, client=mock_client
-        )
+        try:
+            result = llm_evaluator.evaluate_with_llm(
+                problems, "cheatsheet", cache=cache, client=mock_client
+            )
+        except fake_sdk.APIError as exc:
+            pytest.fail(f"a server error ended the run: {exc!r}")
 
         # One problem, one API call attempted, exception caught → error tally.
         assert mock_client.messages.create.call_count == 1
@@ -554,12 +669,12 @@ class TestEvaluateWithLLMAPIErrors:
         assert result["tp"] + result["fp"] + result["tn"] + result["fn"] == 0
 
     @patch("llm_evaluator.time.sleep")
-    def test_api_exception_does_not_poison_cache(self, mock_sleep: MagicMock, tmp_path: Path):
+    def test_api_exception_does_not_poison_cache(
+        self, mock_sleep: MagicMock, tmp_path: Path, fake_sdk
+    ):
         """Failed API calls must not write a partial/garbage entry to the cache."""
-        _MockAPIError = type("APIConnectionError", (Exception,), {})
-
         mock_client = MagicMock()
-        mock_client.messages.create.side_effect = _MockAPIError("boom")
+        mock_client.messages.create.side_effect = fake_sdk.APIConnectionError("boom")
 
         cache_path = tmp_path / "cache.json"
         cache = EvalCache(cache_path)
@@ -571,3 +686,121 @@ class TestEvaluateWithLLMAPIErrors:
 
         reloaded = EvalCache(cache_path)
         assert reloaded._entries == {}, "A failed API call leaked an entry into the persisted cache"
+
+    @pytest.mark.parametrize(
+        "name",
+        ["AuthenticationError", "BadRequestError", "NotFoundError", "PermissionDeniedError"],
+    )
+    def test_error_that_would_repeat_ends_the_run(self, name: str, fake_sdk):
+        """A rejected key or model name fails on every problem, so stop at once."""
+        client = MagicMock()
+        client.messages.create.side_effect = getattr(fake_sdk, name)("rejected")
+        with pytest.raises(getattr(fake_sdk, name)):
+            llm_evaluator.evaluate_with_llm(self._make_problems(), "cs", client=client)
+
+    def test_unrelated_exception_is_raised(self, fake_sdk):
+        client = MagicMock()
+        client.messages.create.side_effect = KeyError("bug")
+        with pytest.raises(KeyError):
+            llm_evaluator.evaluate_with_llm(self._make_problems(), "cs", client=client)
+
+    @pytest.mark.parametrize(("status", "transient"), [(500, True), (503, True), (529, True)])
+    def test_real_sdk_server_errors_are_skipped(self, status: int, transient: bool):
+        self._check_real_sdk_error(status, transient)
+
+    @pytest.mark.parametrize(("status", "transient"), [(429, True), (400, False), (401, False)])
+    def test_real_sdk_client_errors(self, status: int, transient: bool):
+        self._check_real_sdk_error(status, transient)
+
+    def _check_real_sdk_error(self, status: int, transient: bool):
+        """Drive the SDK's own status-to-exception mapping, without a network."""
+        anthropic = pytest.importorskip("anthropic")
+        httpx = pytest.importorskip("httpx")
+        transport = httpx.MockTransport(lambda _req: httpx.Response(status, json={}))
+        client = anthropic.Anthropic(
+            api_key="test", max_retries=0, http_client=httpx.Client(transport=transport)
+        )
+        if transient:
+            result = llm_evaluator.evaluate_with_llm(self._make_problems(), "cs", client=client)
+            assert result["api_errors"] == 1
+        else:
+            with pytest.raises(anthropic.APIStatusError):
+                llm_evaluator.evaluate_with_llm(self._make_problems(), "cs", client=client)
+
+
+class TestMain:
+    """The command line: exit codes, coverage report and cache saving."""
+
+    @pytest.fixture
+    def run_main(self, monkeypatch, tmp_path):
+        """Run main() on two problems; returns the output and cache paths."""
+        cheatsheet = tmp_path / "cs.txt"
+        cheatsheet.write_text("cs", encoding="utf-8")
+        problems = [
+            {"id": i, "equation_1": "x = y", "equation_2": f"x = x{i}", "answer": True}
+            for i in (1, 2)
+        ]
+        monkeypatch.setattr(llm_evaluator, "generate_problems", lambda *_a: problems)
+        monkeypatch.setattr(llm_evaluator.time, "sleep", lambda _s: None)
+        paths = SimpleNamespace(out=tmp_path / "out.json", cache=tmp_path / "cache.json")
+        argv = ["llm_evaluator", "--cheatsheet", str(cheatsheet), "--sample", "2"]
+        argv += ["--output", str(paths.out), "--cache-file", str(paths.cache)]
+        monkeypatch.setattr("sys.argv", argv)
+        return paths
+
+    def _use_client(self, monkeypatch, fake_sdk, side_effect):
+        client = MagicMock()
+        client.messages.create.side_effect = side_effect
+        fake_sdk.Anthropic = lambda **_kw: client
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+
+    def _reply(self, text: str):
+        usage = SimpleNamespace(input_tokens=1, output_tokens=1)
+        return SimpleNamespace(content=[SimpleNamespace(text=text)], usage=usage)
+
+    def test_environment_error_exits_one(self, run_main, monkeypatch, capsys):
+        def fail(*_a, **_kw):
+            raise OSError("ANTHROPIC_API_KEY is not set")
+
+        monkeypatch.setattr(llm_evaluator, "evaluate_with_llm", fail)
+        code = None
+        try:
+            llm_evaluator.main()
+        except SystemExit as exc:
+            code = exc.code
+        except Exception as exc:  # e.g. carrying on without a result
+            pytest.fail(f"main() did not exit cleanly: {exc!r}")
+        assert code == 1
+        assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+    def test_paid_replies_are_saved_when_the_run_aborts(self, run_main, monkeypatch, fake_sdk):
+        replies = [self._reply("VERDICT: TRUE"), fake_sdk.AuthenticationError("revoked")]
+        self._use_client(monkeypatch, fake_sdk, replies)
+        with pytest.raises(fake_sdk.AuthenticationError):
+            llm_evaluator.main()
+        assert run_main.cache.exists(), "the first reply was paid for but not saved"
+        assert len(EvalCache(run_main.cache)._entries) == 1
+
+    def test_exits_one_when_every_call_fails(self, run_main, monkeypatch, fake_sdk, capsys):
+        errors = [fake_sdk.InternalServerError("overloaded")] * 2
+        self._use_client(monkeypatch, fake_sdk, errors)
+        code = 0
+        try:
+            llm_evaluator.main()
+        except SystemExit as exc:
+            code = exc.code
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "Coverage: 0/2" in out
+        assert "API errors: 2, unparseable replies: 0" in out
+        assert "Accuracy" not in out
+        assert not run_main.out.exists()
+
+    def test_partial_failure_reports_coverage(self, run_main, monkeypatch, fake_sdk, capsys):
+        replies = [self._reply("VERDICT: TRUE"), fake_sdk.InternalServerError("overloaded")]
+        self._use_client(monkeypatch, fake_sdk, replies)
+        llm_evaluator.main()
+        out = capsys.readouterr().out
+        assert "Coverage: 1/2" in out
+        assert "Accuracy: 100.00% (1/1)" in out
+        assert json.loads(run_main.out.read_text())["api_errors"] == 1

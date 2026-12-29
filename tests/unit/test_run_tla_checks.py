@@ -85,6 +85,13 @@ class TestTLCOutputParsing:
         assert len(result.warnings) == 1
         assert "Unused variable" in result.warnings[0]
 
+    @pytest.mark.unit
+    @pytest.mark.parametrize("output", ["", "TLC2 Version 2.18\n"])
+    def test_exit_zero_without_a_completion_message_is_not_a_pass(self, output: str):
+        result = parse_tlc_output("Silent", output, returncode=0, elapsed=0.1)
+        assert result.status == "error"
+        assert print_summary([result]) == 1
+
 
 class TestTLCRunnerIntegration:
     """Feature: Run TLC on TLA+ modules with proper error handling."""

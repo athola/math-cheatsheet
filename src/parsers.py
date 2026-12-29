@@ -78,8 +78,12 @@ def _parse_equations_txt(path: Path) -> list[Equation]:
 
     Expected format:
     ID | NAME | LATEX | [PROPERTIES]
+
+    Malformed lines are skipped with a warning. Raises ParseError when none of
+    the lines can be parsed, since that means the file has another format.
     """
     equations = []
+    skipped = 0
 
     with open(path, encoding="utf-8") as f:
         for line_num, line in enumerate(f, 1):
@@ -92,6 +96,8 @@ def _parse_equations_txt(path: Path) -> list[Equation]:
             # Parse line
             parts = line.split("|")
             if len(parts) < 4:
+                logger.debug("Skipping line %d: expected 4 '|'-separated fields", line_num)
+                skipped += 1
                 continue
 
             try:
@@ -119,8 +125,16 @@ def _parse_equations_txt(path: Path) -> list[Equation]:
 
             except (ValueError, IndexError) as exc:
                 logger.debug("Skipping malformed line %d: %s", line_num, exc)
+                skipped += 1
                 continue
 
+    if skipped and not equations:
+        raise ParseError(
+            f"No equations parsed from {path}: none of its {skipped} lines match"
+            " 'ID | NAME | LATEX | [PROPERTIES]'"
+        )
+    if skipped:
+        logger.warning("Skipped %d malformed line(s) in %s", skipped, path)
     return equations
 
 

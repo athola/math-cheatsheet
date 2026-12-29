@@ -393,6 +393,13 @@ class TestReportGeneration:
         """
         assert analyzer.generate_report(sample=10).total_pairs <= 10
 
+    @pytest.mark.unit
+    def test_oversized_sample_reports_pairs_actually_scored(self, analyzer: ErrorAnalyzer):
+        """The 5x5 matrix has 25 pairs, so the error rate must be over 25."""
+        report = analyzer.generate_report(sample=1000)
+        assert report.total_pairs == 25
+        assert report.to_dict()["summary"]["error_rate"] == report.total_errors / 25
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Print report

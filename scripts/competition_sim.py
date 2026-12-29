@@ -7,7 +7,7 @@ Reports accuracy with a Wilson 95% confidence interval and saves results
 to ``experiments/competition_sim_results.json``.
 
 Usage:
-    python scripts/competition_sim.py [--n 50] [--cheatsheet PATH] [--out PATH]
+    python scripts/competition_sim.py [--n 50] [--seed 0] [--out PATH]
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def wilson_ci(successes: int, total: int, z: float = 1.96) -> tuple[float, float
             also rejected since ``bool`` subclasses ``int``), if ``total < 0``,
             or if ``successes`` is not in ``[0, total]``. Previously such
             inputs were silently clamp-masked into a meaningless interval
-            (S7 / regression #54), hiding caller bugs such as accuracy
+            (#54), hiding caller bugs such as accuracy
             passed as a float instead of a count.
     """
     # Reject bool-or-non-int counts up front: passing a float
@@ -61,9 +61,7 @@ def wilson_ci(successes: int, total: int, z: float = 1.96) -> tuple[float, float
         raise ValueError(f"wilson_ci: total must be non-negative, got {total}")
     if total == 0:
         if successes != 0:
-            raise ValueError(
-                f"wilson_ci: successes must be 0 when total=0, got {successes}"
-            )
+            raise ValueError(f"wilson_ci: successes must be 0 when total=0, got {successes}")
         return (0.0, 0.0)
     if not (0 <= successes <= total):
         raise ValueError(
@@ -77,9 +75,7 @@ def wilson_ci(successes: int, total: int, z: float = 1.96) -> tuple[float, float
     return (max(0.0, centre - half), min(1.0, centre + half))
 
 
-def sample_pairs(
-    oracle, n: int, rng: random.Random
-) -> list[tuple[int, int, bool]]:
+def sample_pairs(oracle, n: int, rng: random.Random) -> list[tuple[int, int, bool]]:
     """Draw ``n`` ``(h_id, t_id, actual)`` triples with known ground truth."""
     pairs: list[tuple[int, int, bool]] = []
     eq_ids = list(oracle._eq_ids)
@@ -105,11 +101,6 @@ def sample_pairs(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Competition simulation runner.")
     parser.add_argument("--n", type=int, default=50, help="Sample size (default: 50).")
-    parser.add_argument(
-        "--cheatsheet",
-        type=Path,
-        default=PROJECT_ROOT / "cheatsheet" / "competition-v1.txt",
-    )
     parser.add_argument(
         "--out",
         type=Path,
@@ -161,7 +152,6 @@ def main(argv: list[str] | None = None) -> int:
         "ci95_low": low,
         "ci95_high": high,
         "elapsed_seconds": elapsed,
-        "cheatsheet": str(args.cheatsheet),
         "per_problem": per_problem,
     }
 

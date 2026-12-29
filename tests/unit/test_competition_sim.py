@@ -51,7 +51,7 @@ class TestWilsonCI:
 
     @pytest.mark.unit
     def test_negative_successes_raises(self):
-        # S7/#54: previously clamp-masked into a meaningless interval.
+        # #54: must not be clamp-masked into a meaningless interval.
         with pytest.raises(ValueError, match="0 <= successes <= total"):
             sim.wilson_ci(-1, 100)
 
@@ -64,6 +64,13 @@ class TestWilsonCI:
     def test_negative_total_raises(self):
         with pytest.raises(ValueError, match="total must be non-negative"):
             sim.wilson_ci(0, -5)
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(("successes", "total"), [(True, True), (0.5, 1.0), (3.0, 10)])
+    def test_non_int_counts_raise(self, successes, total):
+        """An accuracy passed as a float must not become an interval."""
+        with pytest.raises(ValueError, match="must be int"):
+            sim.wilson_ci(successes, total)
 
     @pytest.mark.unit
     def test_successes_with_zero_total_raises(self):
@@ -153,8 +160,6 @@ class TestMainIntegration:
         self, tmp_path, synthetic_oracle_csv, synthetic_equations_file
     ):
         out_path = tmp_path / "result.json"
-        cheatsheet = tmp_path / "cheatsheet.txt"
-        cheatsheet.write_text("dummy cheatsheet", encoding="utf-8")
 
         rc = sim.main(
             [
@@ -166,8 +171,6 @@ class TestMainIntegration:
                 str(synthetic_oracle_csv),
                 "--equations",
                 str(synthetic_equations_file),
-                "--cheatsheet",
-                str(cheatsheet),
                 "--out",
                 str(out_path),
             ]
@@ -184,32 +187,47 @@ class TestMainIntegration:
         for entry in result["per_problem"]:
             assert set(entry.keys()) == {"h_id", "t_id", "actual", "predicted", "correct"}
             assert isinstance(entry["correct"], bool)
+            assert entry["correct"] == (entry["predicted"] == entry["actual"])
+        assert result["correct"] == sum(entry["correct"] for entry in result["per_problem"])
+        assert "cheatsheet" not in result, "the cheatsheet is not scored, so do not report one"
+
+    @pytest.mark.unit
+    def test_main_counts_wrong_predictions(
+        self, tmp_path, synthetic_oracle_csv, synthetic_equations_file, monkeypatch
+    ):
+        """With every verdict inverted, accuracy must be the complement."""
+        out = tmp_path / "result.json"
+        argv = ["--n", "20", "--oracle", str(synthetic_oracle_csv)]
+        argv += ["--equations", str(synthetic_equations_file), "--out", str(out)]
+        sim.main(argv)
+        normal = json.loads(out.read_text(encoding="utf-8"))["correct"]
+
+        original = sim.DecisionProcedure.predict_bool
+        monkeypatch.setattr(
+            sim.DecisionProcedure, "predict_bool", lambda self, h, t: not original(self, h, t)
+        )
+        sim.main(argv)
+        assert json.loads(out.read_text(encoding="utf-8"))["correct"] == 20 - normal
 
     @pytest.mark.unit
     def test_main_default_seed_is_reproducible(
         self, tmp_path, synthetic_oracle_csv, synthetic_equations_file
     ):
-        """Same seed → identical per-problem output (catches RNG drift)."""
-        cheatsheet = tmp_path / "cheatsheet.txt"
-        cheatsheet.write_text("dummy", encoding="utf-8")
-
+        """Without ``--seed`` the run is seeded with 0, so it repeats exactly."""
         out_a = tmp_path / "a.json"
         out_b = tmp_path / "b.json"
         common = [
             "--n",
             "5",
-            "--seed",
-            "42",
             "--oracle",
             str(synthetic_oracle_csv),
             "--equations",
             str(synthetic_equations_file),
-            "--cheatsheet",
-            str(cheatsheet),
         ]
         sim.main([*common, "--out", str(out_a)])
-        sim.main([*common, "--out", str(out_b)])
+        sim.main([*common, "--seed", "0", "--out", str(out_b)])
 
         a = json.loads(out_a.read_text(encoding="utf-8"))
         b = json.loads(out_b.read_text(encoding="utf-8"))
+        assert a["seed"] == 0
         assert a["per_problem"] == b["per_problem"]

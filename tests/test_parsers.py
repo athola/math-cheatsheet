@@ -85,6 +85,25 @@ class TestParseEquations:
         with pytest.raises(ParseError, match="Unsupported file format"):
             parse_equations(str(p))
 
+    def test_txt_in_another_format_raises(self, tmp_path):
+        """The ETP file has bare equations; 0 results must not look like success."""
+        p = tmp_path / "equations.txt"
+        p.write_text("x = x\nx = y\n", encoding="utf-8")
+        with pytest.raises(ParseError, match="none of its 2 lines"):
+            parse_equations(str(p))
+
+    def test_partly_malformed_txt_warns(self, tmp_path, caplog):
+        p = tmp_path / "equations.txt"
+        p.write_text("1 | A | x=x | []\nnot a record\nq | B | x=x | []\n", encoding="utf-8")
+        with caplog.at_level("WARNING", logger="parsers"):
+            assert [eq.id for eq in parse_equations(str(p))] == [1]
+        assert "Skipped 2 malformed line(s)" in caplog.text
+
+    def test_txt_with_only_comments_is_empty(self, tmp_path):
+        p = tmp_path / "equations.txt"
+        p.write_text("# nothing yet\n\n", encoding="utf-8")
+        assert parse_equations(str(p)) == []
+
     def test_unknown_properties_skipped(self, tmp_path):
         data = {
             "equations": [

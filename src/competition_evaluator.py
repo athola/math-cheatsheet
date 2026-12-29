@@ -26,10 +26,10 @@ from metrics_utils import update_confusion
 class EvalResult:
     """Evaluation result with standard classification metrics.
 
-    Frozen (#43/I4) so consumer code cannot mutate metrics after a report is
+    Frozen (#43) so consumer code cannot mutate metrics after a report is
     produced. Prefer :meth:`from_counts` — the bare constructor requires every
     derived metric (accuracy, precision, recall, f1, confusion_matrix) to be
-    supplied consistently, which is easy to get wrong (#43/S3).
+    supplied consistently, which is easy to get wrong (#43).
     """
 
     accuracy: float
@@ -139,43 +139,64 @@ class CompetitionEvaluator:
 
     def evaluate_full_matrix(self) -> EvalResult:
         """Evaluate against the full implication matrix with phase breakdown."""
-        t0 = time.time()
+        return self.evaluate_matrix_with_categories()[0]
 
-        global_counts: dict[str, int] = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
+    def evaluate_matrix_with_categories(self) -> tuple[EvalResult, dict[str, EvalResult]]:
+        """Evaluate the full matrix once; return the overall and per-category results.
+
+        Categories come from oracle.classify(): collapse, tautology, weak, mid, strong.
+
+        Per-category ``elapsed_seconds`` is measured directly by summing the
+        wall-clock span each hypothesis row takes, so categories of different
+        sizes surface their real cost rather than an average.
+        """
         phase_stats: dict[str, dict] = {}
+        category_counts: dict[str, dict[str, int]] = {}
+        category_elapsed: dict[str, float] = {}
 
         for i, h_id in enumerate(self.oracle._eq_ids):
+            cat = self.oracle.classify(h_id)
+            counts = category_counts.setdefault(cat, {"tp": 0, "fp": 0, "tn": 0, "fn": 0})
+
+            row_start = time.time()
             for j, t_id in enumerate(self.oracle._col_eq_ids):
                 actual = self.oracle.decode_truth(int(self.oracle._matrix[i, j]))
                 if actual is None:
                     continue
 
                 result = self.procedure.predict(h_id, t_id)
-                predicted = result.prediction
-                phase = result.phase
+                update_confusion(counts, result.prediction, actual)
 
-                update_confusion(global_counts, predicted, actual)
-
-                if phase not in phase_stats:
-                    phase_stats[phase] = {"tp": 0, "fp": 0, "tn": 0, "fn": 0, "total": 0}
-                ps = phase_stats[phase]
+                ps = phase_stats.setdefault(
+                    result.phase, {"tp": 0, "fp": 0, "tn": 0, "fn": 0, "total": 0}
+                )
                 ps["total"] += 1
-                update_confusion(ps, predicted, actual)
+                update_confusion(ps, result.prediction, actual)
+            category_elapsed[cat] = category_elapsed.get(cat, 0.0) + time.time() - row_start
 
         # Compute per-phase accuracy
         for ps in phase_stats.values():
-            correct = ps["tp"] + ps["tn"]
-            ps["accuracy"] = correct / ps["total"] if ps["total"] > 0 else 0.0
+            ps["accuracy"] = (ps["tp"] + ps["tn"]) / ps["total"]
 
-        elapsed = time.time() - t0
-        return EvalResult.from_counts(
-            tp=global_counts["tp"],
-            fp=global_counts["fp"],
-            tn=global_counts["tn"],
-            fn=global_counts["fn"],
-            elapsed_seconds=elapsed,
+        categories = {
+            cat: EvalResult.from_counts(
+                tp=counts["tp"],
+                fp=counts["fp"],
+                tn=counts["tn"],
+                fn=counts["fn"],
+                elapsed_seconds=category_elapsed[cat],
+            )
+            for cat, counts in category_counts.items()
+        }
+        overall = EvalResult.from_counts(
+            tp=sum(c["tp"] for c in category_counts.values()),
+            fp=sum(c["fp"] for c in category_counts.values()),
+            tn=sum(c["tn"] for c in category_counts.values()),
+            fn=sum(c["fn"] for c in category_counts.values()),
+            elapsed_seconds=sum(category_elapsed.values()),
             phase_breakdown=phase_stats,
         )
+        return overall, categories
 
     def evaluate_competition_problems(self, problems_path: str) -> EvalResult:
         """Evaluate against a JSONL or JSON competition problem file.
@@ -207,44 +228,8 @@ class CompetitionEvaluator:
         )
 
     def evaluate_by_category(self) -> dict[str, EvalResult]:
-        """Evaluate full matrix, broken down by hypothesis equation category.
-
-        Categories come from oracle.classify(): collapse, tautology, weak, mid, strong.
-
-        Per-category ``elapsed_seconds`` is measured directly by summing the
-        wall-clock span each hypothesis row takes, so categories of different
-        sizes surface their real cost rather than an average.
-        """
-        category_counts: dict[str, dict[str, int]] = {}
-        category_elapsed: dict[str, float] = {}
-
-        for i, h_id in enumerate(self.oracle._eq_ids):
-            cat = self.oracle.classify(h_id)
-
-            if cat not in category_counts:
-                category_counts[cat] = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
-                category_elapsed[cat] = 0.0
-
-            row_start = time.time()
-            for j, t_id in enumerate(self.oracle._col_eq_ids):
-                actual = self.oracle.decode_truth(int(self.oracle._matrix[i, j]))
-                if actual is None:
-                    continue
-
-                predicted = self.procedure.predict_bool(h_id, t_id)
-                update_confusion(category_counts[cat], predicted, actual)
-            category_elapsed[cat] += time.time() - row_start
-
-        results: dict[str, EvalResult] = {}
-        for cat, counts in category_counts.items():
-            results[cat] = EvalResult.from_counts(
-                tp=counts["tp"],
-                fp=counts["fp"],
-                tn=counts["tn"],
-                fn=counts["fn"],
-                elapsed_seconds=category_elapsed[cat],
-            )
-        return results
+        """Evaluate full matrix, broken down by hypothesis equation category."""
+        return self.evaluate_matrix_with_categories()[1]
 
     @staticmethod
     def compare_versions(
@@ -273,14 +258,28 @@ def _load_problems(path: Path) -> list[dict]:
             if line:
                 raw.append(json.loads(line))
 
-    # Normalize field names
+    # Normalize field names, validating each record. A missing id would reach the
+    # procedure as ``None`` and predict TRUE through the ``None == None``
+    # self-implication check, and a string answer such as "FALSE" is truthy.
     problems = []
-    for obj in raw:
+    for idx, obj in enumerate(raw):
         prob: dict = {}
         h = obj.get("hypothesis_id")
         prob["hypothesis_id"] = h if h is not None else obj.get("equation_1_id")
         t = obj.get("target_id")
         prob["target_id"] = t if t is not None else obj.get("equation_2_id")
+        if prob["hypothesis_id"] is None or prob["target_id"] is None:
+            raise ValueError(
+                f"Problem record {idx} is missing hypothesis/target id "
+                f"(need hypothesis_id/equation_1_id and target_id/equation_2_id): {obj!r}"
+            )
+        for key in ("hypothesis_id", "target_id"):
+            if type(prob[key]) is not int:
+                raise ValueError(f"Problem record {idx} has a non-integer {key}: {obj!r}")
+        if "answer" not in obj:
+            raise ValueError(f"Problem record {idx} is missing 'answer': {obj!r}")
+        if not isinstance(obj["answer"], bool):
+            raise ValueError(f"Problem record {idx} has a non-boolean 'answer': {obj!r}")
         prob["answer"] = obj["answer"]
         problems.append(prob)
     return problems
@@ -326,12 +325,11 @@ def main():
 
     if args.mode == "full":
         print("\nEvaluating full matrix...")
-        result = evaluator.evaluate_full_matrix()
+        result, categories = evaluator.evaluate_matrix_with_categories()
         print(result.report())
 
         print("\n\nCategory breakdown:")
         print("=" * 60)
-        categories = evaluator.evaluate_by_category()
         for cat, cat_result in sorted(categories.items()):
             print(
                 f"  {cat:12s}  n={cat_result.total:>8,}  "

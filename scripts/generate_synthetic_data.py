@@ -23,7 +23,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from data_models import SYNTHETIC_EQUATIONS, Equation, Problem, Property
+from data_models import SYNTHETIC_EQUATIONS, Equation, Problem, Property  # noqa: E402
 
 _DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "research" / "data" / "original"
 
@@ -66,17 +66,17 @@ def generate_implication_knowledge() -> list[tuple[int, int, bool]]:
     """Return known implication relationships as (eq1_id, eq2_id, implies) triples."""
     return [
         # True implications
-        (13, 1, True),   # Group implies associativity
-        (13, 5, True),   # Group implies two-sided identity
-        (13, 8, True),   # Group implies two-sided inverse
+        (13, 1, True),  # Group implies associativity
+        (13, 5, True),  # Group implies two-sided identity
+        (13, 8, True),  # Group implies two-sided inverse
         (16, 13, True),  # Abelian group implies group
-        (15, 1, True),   # Monoid implies associativity
-        (15, 5, True),   # Monoid implies identity
+        (15, 1, True),  # Monoid implies associativity
+        (15, 5, True),  # Monoid implies identity
         # Non-implications
-        (1, 2, False),   # Associativity does NOT imply commutativity
-        (2, 1, False),   # Commutativity does NOT imply associativity
-        (5, 8, False),   # Identity does NOT imply inverse
-        (2, 5, False),   # Commutativity does NOT imply identity
+        (1, 2, False),  # Associativity does NOT imply commutativity
+        (2, 1, False),  # Commutativity does NOT imply associativity
+        (5, 8, False),  # Identity does NOT imply inverse
+        (2, 5, False),  # Commutativity does NOT imply identity
     ]
 
 

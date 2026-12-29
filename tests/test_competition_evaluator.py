@@ -4,7 +4,6 @@ Uses small synthetic fixtures (5x5 matrix) for fast tests.
 Real 22M evaluation tests are marked @pytest.mark.slow.
 """
 
-import csv
 import json
 from pathlib import Path
 
@@ -15,57 +14,14 @@ from competition_evaluator import (
     ComparisonReport,
     CompetitionEvaluator,
     EvalResult,
+    _load_problems,
     build_parser,
 )
+from decision_procedure import PredictionResult
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def equations_file(tmp_path: Path) -> Path:
-    """Create a small equations file (5 equations).
-
-    Line N = Equation N:
-      1: x = x         (tautology)
-      2: x = y         (collapse: forces |M|=1)
-      3: x ◇ y = y ◇ x (commutativity, 2 vars)
-      4: x ◇ y = x     (left projection, 2 vars)
-      5: x ◇ y = z     (has new var z, 3 vars)
-    """
-    eq_path = tmp_path / "equations.txt"
-    eq_path.write_text(
-        "x = x\nx = y\nx ◇ y = y ◇ x\nx ◇ y = x\nx ◇ y = z\n",
-        encoding="utf-8",
-    )
-    return eq_path
-
-
-@pytest.fixture
-def oracle_csv(tmp_path: Path) -> Path:
-    """Create a 5x5 implication matrix.
-
-    Encodes:
-      Eq1 (tautology): implies only itself
-      Eq2 (collapse): implies everything
-      Eq3 (commutative): implies 1, 3
-      Eq4 (projection): implies 1, 4
-      Eq5 (3-var): implies 1, 2, 5 (collapse-like)
-    """
-    csv_path = tmp_path / "implications.csv"
-    matrix = [
-        [3, -3, -3, -3, -3],  # Eq1: tautology
-        [3, 3, 3, 3, 3],  # Eq2: collapse
-        [3, -3, 3, -3, -3],  # Eq3
-        [3, -3, -3, 3, -3],  # Eq4
-        [3, 3, -3, -3, 3],  # Eq5
-    ]
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        for row in matrix:
-            writer.writerow(row)
-    return csv_path
 
 
 @pytest.fixture
@@ -365,3 +321,87 @@ class TestReportFormatting:
         assert "v1" in text
         assert "v2" in text
         assert "Best" in text
+
+
+# ---------------------------------------------------------------------------
+# Scoring against known predictions
+# ---------------------------------------------------------------------------
+
+
+class _StubProcedure:
+    """Predicts TRUE for the listed pairs only, so expected counts are exact."""
+
+    def __init__(self, true_pairs: set[tuple[int, int]]):
+        self.true_pairs = true_pairs
+        self.calls = 0
+        self.collapse_ids: frozenset[int] = frozenset()
+
+    def predict(self, h_id: int, t_id: int) -> PredictionResult:
+        self.calls += 1
+        return PredictionResult((h_id, t_id) in self.true_pairs, "P6-default", "stub")
+
+    def predict_bool(self, h_id: int, t_id: int) -> bool:
+        return self.predict(h_id, t_id).prediction
+
+
+def _counts(result: EvalResult) -> tuple[int, int, int, int]:
+    return (result.tp, result.fp, result.tn, result.fn)
+
+
+class TestScoring:
+    """The fixture matrix has 13 TRUE cells out of 25."""
+
+    @pytest.fixture
+    def stub(self, evaluator: CompetitionEvaluator) -> _StubProcedure:
+        # Three correct TRUE predictions (one on the collapse row) and one wrong.
+        stub = _StubProcedure({(1, 1), (2, 5), (3, 1), (3, 4)})
+        evaluator.procedure = stub  # type: ignore[assignment]
+        return stub
+
+    def test_full_matrix_counts(self, evaluator: CompetitionEvaluator, stub: _StubProcedure):
+        assert _counts(evaluator.evaluate_full_matrix()) == (3, 1, 11, 10)
+
+    def test_category_counts(self, evaluator: CompetitionEvaluator, stub: _StubProcedure):
+        assert _counts(evaluator.evaluate_by_category()["collapse"]) == (1, 0, 0, 4)
+
+    def test_competition_counts(
+        self, evaluator: CompetitionEvaluator, stub: _StubProcedure, competition_file: Path
+    ):
+        result = evaluator.evaluate_competition_problems(str(competition_file))
+        assert _counts(result) == (0, 1, 2, 2)
+
+    def test_full_mode_predicts_each_pair_once(
+        self,
+        evaluator: CompetitionEvaluator,
+        stub: _StubProcedure,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        monkeypatch.setattr(ce, "CompetitionEvaluator", lambda *_a: evaluator)
+        monkeypatch.setattr("sys.argv", ["competition_evaluator", "--mode", "full"])
+        ce.main()
+        assert stub.calls == 25
+        assert "Category breakdown" in capsys.readouterr().out
+
+
+class TestLoadProblemsValidation:
+    """A malformed record must be rejected, not scored as a prediction."""
+
+    @pytest.mark.parametrize(
+        ("record", "message"),
+        [
+            ({"answer": True}, "missing hypothesis/target id"),
+            ({"hypothesis_id": 1, "answer": True}, "missing hypothesis/target id"),
+            ({"hypothesis_id": "1", "target_id": 2, "answer": True}, "non-integer hypothesis_id"),
+            ({"hypothesis_id": 1, "target_id": True, "answer": True}, "non-integer target_id"),
+            ({"hypothesis_id": 1, "target_id": 2}, "missing 'answer'"),
+            ({"hypothesis_id": 1, "target_id": 2, "answer": "FALSE"}, "non-boolean 'answer'"),
+            ({"hypothesis_id": 1, "target_id": 2, "answer": None}, "non-boolean 'answer'"),
+        ],
+    )
+    def test_malformed_record_is_rejected(self, tmp_path: Path, record: dict, message: str):
+        good = {"hypothesis_id": 1, "target_id": 2, "answer": True}
+        path = tmp_path / "problems.jsonl"
+        path.write_text(json.dumps(good) + "\n" + json.dumps(record) + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=f"record 1 .*{message}"):
+            _load_problems(path)

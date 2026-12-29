@@ -63,7 +63,7 @@ class TestLeanScanner:
 
     @pytest.mark.unit
     def test_does_not_flag_sorry_in_line_comment(self, tmp_path: Path):
-        """NEW-C3: ``-- sorry`` in a line comment must not mark a finished
+        """``-- sorry`` in a line comment must not mark a finished
         proof as unfinished. The previous regex matched the bare keyword
         anywhere in the declaration text, including inside comments."""
         (tmp_path / "Draft.lean").write_text(
@@ -76,11 +76,11 @@ class TestLeanScanner:
 
     @pytest.mark.unit
     def test_does_not_flag_admit_in_block_comment(self, tmp_path: Path):
-        """NEW-C3: ``/- admit -/`` block comments must not trigger the
+        """``/- admit -/`` block comments must not trigger the
         unfinished flag. Lean block comments can nest, but for the dashboard
         a single-level strip is sufficient (matches conventional usage)."""
         (tmp_path / "Draft.lean").write_text(
-            "theorem also_done : True := by trivial /- once admitted; now proved -/\n",
+            "theorem also_done : True := by trivial /- was admit; now proved -/\n",
             encoding="utf-8",
         )
         decls = scan_lean_declarations(tmp_path)
@@ -89,7 +89,7 @@ class TestLeanScanner:
 
     @pytest.mark.unit
     def test_does_not_flag_sorry_in_string_literal(self, tmp_path: Path):
-        """NEW-C3: a string literal mentioning ``sorry`` must not count as
+        """a string literal mentioning ``sorry`` must not count as
         a placeholder. Lean strings use double quotes; conservative strip
         before the placeholder scan."""
         (tmp_path / "Draft.lean").write_text(
@@ -101,8 +101,31 @@ class TestLeanScanner:
         assert decls[0].unfinished is False
 
 
+class TestScannerCountsOnlyRealProofs:
+    @pytest.mark.unit
+    def test_commented_out_theorems_and_axioms_are_not_finished(self, tmp_path: Path):
+        """One proof, two commented-out drafts and an axiom are 1 of 2, not 100%."""
+        (tmp_path / "Mixed.lean").write_text(
+            "theorem real : True := by trivial\n"
+            "/-\ntheorem draft1 : False := by sorry\ntheorem draft2 : False := by sorry\n-/\n"
+            "axiom cheat : False\n",
+            encoding="utf-8",
+        )
+        decls = scan_lean_declarations(tmp_path)
+        assert [(d.name, d.unfinished) for d in decls] == [("real", False), ("cheat", True)]
+        assert compute_coverage(decls).percentage == pytest.approx(50.0)
+
+    @pytest.mark.unit
+    def test_quote_character_does_not_hide_later_declarations(self, tmp_path: Path):
+        (tmp_path / "Quote.lean").write_text(
+            "def quote : Char := '\"'\ntheorem a : True := by trivial\ndef other : Char := '\"'\n",
+            encoding="utf-8",
+        )
+        assert [d.name for d in scan_lean_declarations(tmp_path)] == ["quote", "a", "other"]
+
+
 class TestLeanScannerExtendedSyntax:
-    """NEW-C5: ``_DECLARATION_RE`` previously required the keyword at line
+    """``_DECLARATION_RE`` previously required the keyword at line
     start, missing real-world Lean syntax: ``@[simp] theorem``, ``private``
     /``protected``/``noncomputable`` modifiers, ``instance``, ``structure``."""
 
@@ -274,7 +297,7 @@ class TestFormatReportAndMain:
 
 
 class TestScannerSkipsUnreadableFiles:
-    """Feature: log+skip on bad files instead of crashing (NEW-I10 / #61).
+    """Feature: log+skip on bad files instead of crashing (#61).
 
     A coverage *dashboard* should keep going when one file has a non-UTF-8
     byte or unreadable permissions; the previous behaviour aborted the

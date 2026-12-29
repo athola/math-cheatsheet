@@ -64,8 +64,8 @@ jobs:
           REQUIRE_LEAN: "1"
 
   accuracy-gate:
-    # Regression #23: fail the build if the decision procedure accuracy
-    # drops below the configured threshold (default 98.0%). The parsing
+    # Regression #23: fail the build if accuracy on the curated problems or
+    # on a seeded sample of the matrix is below the threshold. The scoring
     # and threshold logic live in scripts/check_accuracy_gate.py and are
     # unit-tested under tests/unit/test_check_accuracy_gate.py.
     runs-on: ubuntu-latest
