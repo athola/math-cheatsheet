@@ -119,10 +119,10 @@ Some hypotheses COMPLETELY DETERMINE the operation:
 
 If H says x = x*y → forces LEFT PROJECTION: x*y = x for all x,y.
 If H says x = y*x → forces RIGHT PROJECTION: x*y = y for all x,y.
-Also: x=x*(f)→LP; x=f*x→RP — f must NOT contain x.
-GENERALIZED CONSTANT: LHS(H) and RHS(H) share ZERO variables, no var repeats, neither bare → constant x*y=c → TRUE for any T.
+Also: x=x*f→LP; x=f*x→RP, if f has no x and no repeated var. TRAP: x=x*(y*y) holds in XR.
+CONSTANT: one side is a*b (2 distinct vars), other side a product sharing NO var with it → x*y=c always.
 STRICT: if LHS/RHS share even one var (e.g. x*(y*z)=(z*w)*w shares z) → NOT constant.
-TRAP: var only in RHS (e.g. x*y=z*f(x,y)) feels constant but is NOT — partial argument invalid.
+TRAP: var only in RHS (e.g. x*y=z*f(x,y)) is NOT constant.
 
 Once the operation is determined, DIRECTLY EVALUATE T:
 
@@ -131,9 +131,9 @@ RP eval: any expr = its rightmost var. TRUE iff same rightmost on both sides.
 New-var OK with LP: x=x*y, T: x*(y*z)=x*w → leftmost both=x → TRUE.
 New-var OK with RP: x=y*x, T: (x*y)*z=u*z → rightmost both=z → TRUE.
 
-Example: H: x*y = z*w → constant c → TRUE (c=c for any T).
+CONSTANT eval: TRUE iff both sides of T contain * (c=c). x*y=z*w vs T: x=x*x → FALSE (C0).
 
-Example: x*(y*z)=(w*u)*v: all 6 vars unique, disjoint → constant → TRUE.
+NOT constant: x*(y*z)=(w*u)*v. On {0,1,2} let 2*2=1, all else 0: H holds.
 
 ================================================================
 PHASE 6: REWRITE ANALYSIS
@@ -190,7 +190,7 @@ ALWAYS TRUE:
   Tautology target (x=x) → TRUE
   Collapse hypothesis (x=y or x=f(y,z) where x fresh) → TRUE for any T
   Valid substitution of H gives T → TRUE
-  Generalized constant (disjoint vars, no repeats, neither bare) → TRUE
+  Constant hyp (a*b = product with no shared var): TRUE iff both sides of T have *
   LP hyp (x=x*y): TRUE iff leftmost(LHS_T)=leftmost(RHS_T)
   RP hyp (x=y*x): TRUE iff rightmost(LHS_T)=rightmost(RHS_T)
 
