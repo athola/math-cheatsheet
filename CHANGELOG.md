@@ -44,11 +44,11 @@ All notable changes to this project will be documented in this file.
 - `lean_coverage.scan_lean_declarations` log+skips on
   `UnicodeDecodeError`/`PermissionError`/`OSError` so a single bad
   file no longer crashes the whole dashboard (#61)
-- Hypothesis-driven soundness test: every TRUE verdict from
-  `analyze_implication` is exhaustively verified against all
-  size-≤3 magmas where H holds — a regression that introduces a
-  false-TRUE structural shortcut surfaces as a Hypothesis
-  counterexample rather than as an opaque accuracy delta (#59)
+- Hypothesis soundness test over generated equations: every TRUE
+  verdict from `analyze_implication` is checked in all size-2 magmas
+  and a generated size-3 magma, every FALSE verdict must carry a
+  witness that satisfies H and refutes T, and generated substitution
+  instances of H must come out TRUE (#59)
 - Term parser-error coverage: unbalanced parens, bare leading
   operator, trailing operator, and manual-construction OP/VAR
   invariant violations (#59)
