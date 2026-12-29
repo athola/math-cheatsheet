@@ -16,20 +16,22 @@ Acceptance criteria (from #28):
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from equation_analyzer import (
     ImplicationVerdict,
-    _match_pattern,
     _phase6_rewrite,
     _rewrite_once,
-    _rewrite_to_normal_form,
+    _rewrite_trail,
     _rule_is_sound,
     analyze_implication,
     op,
     parse_equation,
     var,
 )
+from term import match_pattern
 
 
 class TestPhase6ReachesRewriteVerdict:
@@ -40,18 +42,16 @@ class TestPhase6ReachesRewriteVerdict:
         """H: x = x*x ⇒ T: x = (x*x)*x.
 
         No earlier phase catches this:
-        - Phase 2: T.vars = H.vars = {x}.
-        - Phase 3: skipped (H has only 1 variable).
+        - Phase 3: T is not a substitution instance of H.
         - Phase 4/4b: every 2-element idempotent magma satisfies T too.
-        - Phase 5 / Phase 7: don't apply.
+        - Phase 5: doesn't apply.
 
         Phase 6 catches it via the RHS→LHS orientation of H. H is
         ``x = x*x`` so the RHS→LHS rule rewrites ``x*x → x`` (note: the
         rule's LHS in this orientation is H.RHS, ``x*x``). Applied to
         T.RHS = ``(x*x)*x``: the inner ``x*x`` reduces to ``x``, giving
         ``x*x``; applying again yields ``x``, equal to T.LHS — so
-        Phase 6 closes the implication. NEW-I11 / S11 (#62) updated
-        this docstring to be unambiguous about which orientation fires.
+        Phase 6 closes the implication.
         """
         h = parse_equation("x = x * x")
         t = parse_equation("x = (x * x) * x")
@@ -117,11 +117,7 @@ class TestPhase6Termination:
 
 
 class TestRewriteOnceRightChildPath:
-    """Coverage: line 500 of equation_analyzer.py — when the rule does not
-    match the whole term or the left subtree but does match the right
-    subtree, ``_rewrite_once`` must descend into the right child and
-    rebuild the OP node with the rewritten right side.
-    """
+    """When only the right subtree matches, the rewrite happens there."""
 
     @pytest.mark.unit
     def test_right_only_rewrite_descends_correctly(self):
@@ -135,56 +131,60 @@ class TestRewriteOnceRightChildPath:
         assert str(out) == "(a * y)"
 
 
-class TestRewriteStatusObservability:
-    """NEW-I1 (#60): _rewrite_to_normal_form returns a status code so callers
-    can distinguish normal-form completion from cycle abort or budget hit.
-    """
+class TestRewriteStatus:
+    """The status says why rewriting stopped (#60)."""
 
     @pytest.mark.unit
-    def test_returns_normal_form_when_no_match(self):
-        h = parse_equation("x = x * x")
-        # Pattern x*x never matches a bare variable, so we land in normal form
-        # immediately on the first iteration.
-        target = parse_equation("y = y").lhs
-        out, status = _rewrite_to_normal_form(target, h.rhs, h.lhs)
-        assert status == "normal_form"
-        assert out == target
+    def test_normal_form_when_nothing_matches(self):
+        trail, status = _rewrite_trail(var("y"), op(var("x"), var("x")), var("x"))
+        assert (trail, status) == ([var("y")], "normal_form")
 
     @pytest.mark.unit
-    def test_returns_cycle_or_budget_on_growing_orientation(self):
-        # x → x*x grows the term every step. With max_steps=4 the rewriter
-        # must terminate via either the budget guard or (less likely here)
-        # cycle detection — but never silently return the original term.
-        h = parse_equation("x = x * x")
-        original = parse_equation("x = x").lhs
-        out, status = _rewrite_to_normal_form(original, h.lhs, h.rhs, max_steps=4)
-        assert status in {"budget", "cycle"}
-        # The rewriter actually applied the rule, so out is not the input.
-        assert out != original
+    def test_normal_form_reached_on_the_last_step(self):
+        xx = op(var("x"), var("x"))
+        trail, status = _rewrite_trail(xx, xx, var("x"), max_steps=1)
+        assert (trail, status) == ([xx, var("x")], "normal_form")
+
+    @pytest.mark.unit
+    def test_cycle(self):
+        h = parse_equation("x * y = y * x")
+        trail, status = _rewrite_trail(h.lhs, h.lhs, h.rhs)
+        assert (trail, status) == ([h.lhs, h.rhs], "cycle")
+
+    @pytest.mark.unit
+    def test_budget_on_a_growing_rule(self):
+        trail, status = _rewrite_trail(var("x"), var("x"), op(var("x"), var("x")), max_steps=4)
+        assert status == "budget"
+        assert len(trail) == 5  # the start plus four rewrites
+
+    @pytest.mark.unit
+    def test_inconclusive_stop_is_logged(self, caplog: pytest.LogCaptureFixture):
+        caplog.set_level(logging.DEBUG, logger="equation_analyzer")
+        h = parse_equation("x * y = y * x")
+        assert _phase6_rewrite(h, parse_equation("(x * y) * z = x * (y * z)")) is None
+        assert "lhs=cycle, rhs=cycle" in caplog.text
+
+    @pytest.mark.unit
+    def test_two_normal_forms_are_not_logged(self, caplog: pytest.LogCaptureFixture):
+        caplog.set_level(logging.DEBUG, logger="equation_analyzer")
+        # Only x*x -> x is tried on terms it cannot match.
+        assert _phase6_rewrite(parse_equation("x * x = x * y"), parse_equation("x = y")) is None
+        assert not caplog.records
 
 
 class TestMatchPatternRollsBackBindings:
-    """NEW-I2 (#60): _match_pattern restores the bindings dict on failure
-    so a partially populated dict cannot leak into a sibling sub-match.
-    """
+    """A failed match leaves the caller's bindings as they were (#60)."""
 
     @pytest.mark.unit
-    def test_failed_match_does_not_pollute_caller_bindings(self):
-        # Pattern: x * x ; Target: a * b. The left sub-match binds x→a,
-        # the right sub-match (x must equal b) fails because b ≠ a.
-        # The caller's bindings dict must be empty after the failure.
-        pattern = parse_equation("x * x = x").lhs  # OP node ((x, x))
-        target = parse_equation("a * b = a").lhs  # OP node ((a, b))
-        bindings: dict = {}
-        assert _match_pattern(pattern, target, bindings) is False
-        assert bindings == {}, (
-            "Failed match leaked partial bindings — would corrupt sibling "
-            "sub-matches in any pattern-cache or AC-matching extension"
-        )
+    def test_failed_match_keeps_earlier_bindings(self):
+        # x * x against a * b binds x to a, then fails on b.
+        bindings = {"q": var("z")}
+        assert not match_pattern(op(var("x"), var("x")), op(var("a"), var("b")), bindings)
+        assert bindings == {"q": var("z")}
 
 
 class TestRuleSoundnessGuard:
-    """NEW-I8 (#60): _rule_is_sound's False branch must protect Phase 6.
+    """_rule_is_sound's False branch must protect Phase 6.
 
     Some equations have only one sound orientation. Phase 6 must reject the
     unsound orientation (RHS variables not contained in LHS would invent
@@ -199,7 +199,7 @@ class TestRuleSoundnessGuard:
 
         Phase 6's `continue` on unsoundness is the only thing preventing
         the rewriter from emitting a proof that introduces fresh
-        variables — exactly the bug-class issue #60 NEW-I8 calls out.
+        variables (#60).
         """
         h = parse_equation("x = x * y")
         # LHS→RHS: lhs vars {x}, rhs vars {x, y} — y is fresh, unsound.
@@ -223,8 +223,7 @@ class TestRuleSoundnessGuard:
 
     @pytest.mark.unit
     def test_phase6_continue_on_unsound_orientation(self):
-        """Coverage: line 567 of equation_analyzer.py — _phase6_rewrite's
-        `continue` skips an unsound orientation and tries the other.
+        """An unsound orientation is skipped and the other one is tried.
 
         H: x*x = x*y. LHS→RHS rule (x*x → x*y) introduces fresh ``y`` and is
         unsound — must be skipped via the continue. RHS→LHS rule
@@ -243,5 +242,5 @@ class TestRuleSoundnessGuard:
         t = parse_equation("x = x")
         result = _phase6_rewrite(h, t)
         # T is a tautology so Phase 6 may or may not derive — either is
-        # fine; the line-567 continue executed regardless.
+        # fine; the skip executed regardless.
         assert result is None or result.verdict == ImplicationVerdict.TRUE

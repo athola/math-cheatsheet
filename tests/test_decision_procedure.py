@@ -22,48 +22,15 @@ DATA_DIR = Path(__file__).parent.parent / "research" / "data" / "etp"
 
 
 @pytest.fixture
-def equations_file(tmp_path: Path) -> Path:
-    """Create a small equations file.
+def make_procedure(tmp_path: Path):
+    """Build a procedure over the given equations, numbered from 1."""
 
-    Line N = Equation N:
-      1: x = x         (tautology)
-      2: x = y         (collapse: forces |M|=1)
-      3: x ◇ y = y ◇ x (commutativity, 2 vars)
-      4: x ◇ y = x     (left projection, 2 vars)
-      5: x ◇ y = z     (has new var z, 3 vars)
-    """
-    eq_path = tmp_path / "equations.txt"
-    eq_path.write_text(
-        "x = x\nx = y\nx ◇ y = y ◇ x\nx ◇ y = x\nx ◇ y = z\n",
-        encoding="utf-8",
-    )
-    return eq_path
+    def make(*equations: str, oracle: ImplicationOracle | None = None) -> DecisionProcedure:
+        path = tmp_path / "custom_equations.txt"
+        path.write_text("\n".join(equations), encoding="utf-8")
+        return DecisionProcedure(ETPEquations(path), oracle)
 
-
-@pytest.fixture
-def oracle_csv(tmp_path: Path) -> Path:
-    """Create a 5x5 implication matrix.
-
-    Encodes:
-      Eq1 (tautology): implies only itself
-      Eq2 (collapse): implies everything
-      Eq3 (commutative): implies 1, 3
-      Eq4 (projection): implies 1, 4
-      Eq5 (3-var): implies 1, 2, 5 (collapse-like because forces |M|=1)
-    """
-    csv_path = tmp_path / "implications.csv"
-    matrix = [
-        [3, -3, -3, -3, -3],  # Eq1: tautology
-        [3, 3, 3, 3, 3],  # Eq2: collapse
-        [3, -3, 3, -3, -3],  # Eq3
-        [3, -3, -3, 3, -3],  # Eq4
-        [3, 3, -3, -3, 3],  # Eq5
-    ]
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        for row in matrix:
-            writer.writerow(row)
-    return csv_path
+    return make
 
 
 @pytest.fixture
@@ -95,7 +62,7 @@ class TestPredictionResult:
         assert r.phase.startswith("P5b-structural")
 
     def test_typoed_phase_rejected(self):
-        # S3 / #53: a typo like "P6-defualt" must fail at construction time
+        # #53: a typo like "P6-defualt" must fail at construction time
         # rather than slip through string comparisons in tests/reporters.
         with pytest.raises(ValueError, match="not in the closed taxonomy"):
             PredictionResult(False, "P6-defualt", "typo")
@@ -103,6 +70,11 @@ class TestPredictionResult:
     def test_unknown_phase_prefix_rejected(self):
         with pytest.raises(ValueError, match="not in the closed taxonomy"):
             PredictionResult(True, "P99-magical", "ought to be impossible")
+
+    @pytest.mark.parametrize("phase", ["P0-selfish", "P6-default-ish", "P5b-structural2(x)"])
+    def test_valid_prefix_is_not_enough(self, phase: str):
+        with pytest.raises(ValueError, match="DecisionPhase"):
+            PredictionResult(True, phase, "r")
 
 
 class TestCollapsePrecomputation:
@@ -114,6 +86,9 @@ class TestCollapsePrecomputation:
         assert 1 not in proc.collapse_ids
         assert 3 not in proc.collapse_ids
         assert 4 not in proc.collapse_ids
+
+    def test_collapse_ids_cannot_be_edited(self, proc: DecisionProcedure):
+        assert isinstance(proc.collapse_ids, frozenset)
 
 
 class TestPhase0SelfImplication:
@@ -152,105 +127,76 @@ class TestPhase3TautologyHypothesis:
 
 
 class TestPhase4NewVariables:
-    def test_new_vars_returns_false(self, proc: DecisionProcedure):
-        """Eq4 (x,y) -> Eq5 (x,y,z): target has new var z."""
-        result = proc.predict(4, 5)
-        assert result.prediction is False
-        assert result.phase == "P4-new-vars"
+    # Commutativity => z*(x*y) = z*(y*x) holds, but no proof phase finds it and
+    # no magma refutes it.
+    def test_undecided_target_with_new_variable_defaults_to_false(self, make_procedure):
+        proc = make_procedure("x ◇ y = y ◇ x", "z ◇ (x ◇ y) = z ◇ (y ◇ x)")
+        result = proc.predict(1, 2)
+        assert (result.prediction, result.phase) == (False, "P4-new-vars")
         assert "z" in result.reason
+        assert "heuristic" in result.reason
+
+    @pytest.mark.parametrize(
+        ("h", "t", "phase"),
+        [
+            ("x ◇ y = y ◇ x", "a ◇ b = b ◇ a", "P5-substitution"),
+            ("x ◇ x = x ◇ y", "(x ◇ y) ◇ z = (x ◇ y) ◇ w", "P5b-structural(Phase 6)"),
+        ],
+    )
+    def test_a_proof_beats_the_new_variable_guess(self, make_procedure, h, t, phase):
+        result = make_procedure(h, t).predict(1, 2)
+        assert (result.prediction, result.phase) == (True, phase)
+
+    def test_equivalence_class_beats_the_new_variable_guess(self, make_procedure, tmp_path):
+        """Two equations with the same oracle row are equivalent even when one
+        uses more variables."""
+        csv_path = tmp_path / "all_equivalent.csv"
+        csv_path.write_text("3,4,-3\n4,3,-3\n3,3,3\n", encoding="utf-8")
+        proc = make_procedure(
+            "x ◇ y = y ◇ x",
+            "z ◇ (x ◇ y) = z ◇ (y ◇ x)",
+            "x = y",
+            oracle=ImplicationOracle(csv_path),
+        )
+        result = proc.predict(1, 2)
+        assert (result.prediction, result.phase) == (True, "P5a-equiv-class")
 
 
 class TestPhase5Substitution:
-    def test_substitution_instance_returns_true(self, proc: DecisionProcedure):
-        """Eq3 (x◇y=y◇x) does not specialize to Eq4 (x◇y=x).
+    @pytest.mark.parametrize(
+        ("h", "t"),
+        [
+            ("x ◇ (y ◇ z) = (x ◇ y) ◇ z", "x ◇ (x ◇ z) = (x ◇ x) ◇ z"),
+            ("x ◇ (y ◇ z) = (x ◇ y) ◇ z", "y ◇ (y ◇ y) = (y ◇ y) ◇ y"),
+            ("x ◇ y = y ◇ x", "x ◇ (x ◇ y) = (x ◇ y) ◇ x"),
+        ],
+    )
+    def test_substitution_instance_returns_true(self, make_procedure, h, t):
+        result = make_procedure(h, t).predict(1, 2)
+        assert (result.prediction, result.phase) == (True, "P5-substitution")
 
-        Phase pipeline (S10 / #56 — exact assertion):
-        - P0..P4 do not fire (vars match, not collapse, not tautology).
-        - P5 substitution returns False (no merge of {x,y} produces x*y=x).
-        - P5a equiv-class differs in this fixture.
-        - P5bc structural delegation finds C0 satisfies Eq3 but not Eq4 →
-          counterexample at Phase 4 of equation_analyzer.
-
-        Previous test accepted three different phases — a revert of the
-        P5bc-structural dispatch would still pass via P6-default.
-        """
+    def test_counterexample_when_not_an_instance(self, proc: DecisionProcedure):
+        """Eq3 (x◇y=y◇x) does not specialize to Eq4 (x◇y=x)."""
         result = proc.predict(3, 4)
-        assert result.prediction is False
-        assert result.phase == "P5c-structural(Phase 4)", (
-            f"P5c structural counterexample expected; got {result.phase!r}."
-            " A revert of P5bc-structural dispatch would silently pass under"
-            " the previous OR-over-three-phases assertion."
-        )
+        assert (result.prediction, result.phase) == (False, "P5c-structural(Phase 4)")
         assert "Counterexample" in result.reason
 
 
-class TestPhase6Default:
-    def test_default_false(self, proc: DecisionProcedure):
-        """When structural fires, the verdict comes from P5c — not P6 default.
-
-        S10 (#56): tightened from `"P5c" in result.phase or "P6" in result.phase"`
-        which was nearly tautological. The exact P5c-structural path is what
-        we want to anchor.
-        """
-        result = proc.predict(3, 4)
-        assert result.prediction is False
-        assert result.phase == "P5c-structural(Phase 4)"
+class TestStructuralTrue:
+    def test_rewrite_proof_predicts_true(self, make_procedure):
+        result = make_procedure("x ◇ x = x", "(x ◇ x) ◇ x = x").predict(1, 2)
+        assert (result.prediction, result.phase) == (True, "P5b-structural(Phase 6)")
 
 
-class TestOutOfRangeIdsAndDefault:
-    """Coverage: out-of-range ids fall through every phase and land on
-    P6-default. Hits the line 209 short-circuit in _phase_5bc_structural
-    plus the line 152 "no rule matched" fallthrough.
-    """
-
-    def test_out_of_range_pair_falls_to_p6_default(self, proc: DecisionProcedure):
-        # 99/100 are not in the synthetic 5-equation fixture; every phase
-        # returns None and the predict() loop falls through to P6-default.
-        result = proc.predict(99, 100)
-        assert result.prediction is False
-        assert result.phase == "P6-default"
-        assert "No rule matched" in result.reason
-
-    def test_p5bc_short_circuits_on_missing_id(self, proc: DecisionProcedure):
-        """Specifically exercise the line-209 early return: h or t not in
-        self.equations means the structural delegation cannot run.
-
-        Pin a specific phase rather than ``in (True, False)`` (which is
-        tautological for a bool) — a regression that turned the early
-        return into a raise would now fail this test instead of silently
-        passing.
-        """
-        # In-range h, out-of-range t: phase_5bc must early-return to None
-        # and the phase loop must fall through to P6-default.
-        result = proc.predict(3, 99)
-        assert result.prediction is False
-        assert result.phase == "P6-default"
-
-
-class TestStructuralParseErrorFallback:
-    """Coverage: the try/except wrapper at lines 222-230 of P5bc converts
-    an analyzer-side parse failure into a P5bc-parse-error verdict instead
-    of bubbling up. Construct via mocking the analyzer's parser.
-    """
-
-    def test_analyzer_parse_failure_becomes_p5bc_parse_error(self, proc: DecisionProcedure):
-        with mock.patch(
-            "decision_procedure.ea_parse_equation",
-            side_effect=ValueError("synthetic parse failure"),
-        ):
-            # Pick a pair that would otherwise reach P5bc (no earlier match).
-            result = proc.predict(3, 4)
-        assert result.prediction is False
-        assert result.phase == "P5bc-parse-error"
-        assert "synthetic parse failure" in result.reason
+class TestUnknownIds:
+    @pytest.mark.parametrize("pair", [(99, 100), (3, 99), (99, 3), (99, 99)])
+    def test_unknown_id_raises(self, proc: DecisionProcedure, pair: tuple[int, int]):
+        with pytest.raises(KeyError, match="99"):
+            proc.predict(*pair)
 
 
 class TestStructuralUnknownFallthrough:
-    """Coverage: line 230 — when the analyzer's structural verdict is
-    UNKNOWN (Phase 8 inconclusive), _phase_5bc_structural returns None
-    instead of building a P5b/P5c result. Mock the analyzer to force
-    UNKNOWN and verify the fall-through to P6-default.
-    """
+    """An UNKNOWN from the analyzer falls through to the default."""
 
     def test_unknown_structural_verdict_falls_through_to_default(self, proc: DecisionProcedure):
         unknown_result = AnalysisResult(
@@ -296,8 +242,7 @@ class TestPhase5cStructuralFalse:
         Eq4 (x◇y=x) determines LP magma; Eq3 (comm) fails in LP → FALSE.
         This tests the structural delegation path (P5b/P5c) specifically.
 
-        S10 (#56): assert the exact phase string; the previous OR-over-P5b/P5c
-        accepted either branch even though only one is sound here.
+        Assert the exact phase string: only one of P5b and P5c is right here (#56).
         """
         result = proc.predict(4, 3)
         assert result.prediction is False
@@ -309,10 +254,8 @@ class TestPhase5cStructuralFalse:
     def test_structural_phase_provides_reason(self, proc: DecisionProcedure):
         """Structural analysis names the determined magma in the reason.
 
-        S10 (#56): the previous OR (`'left projection' in reason or 'counterexample'`)
-        was nearly always true because every structural failure mentions one or
-        the other. Pin the reason to the LP-determined-operation narrative
-        which is what Phase 5 of equation_analyzer actually emits here.
+        Every structural failure mentions a projection or a counterexample, so
+        pin the determined-operation wording that Phase 5 emits here (#56).
         """
         result = proc.predict(4, 3)
         assert "left projection" in result.reason.lower()
@@ -337,7 +280,7 @@ class TestPredictBool:
 
 
 class TestPredictLogging:
-    """Pin DEBUG-level logging emission in DecisionProcedure.predict (#50/H7).
+    """Pin DEBUG-level logging emission in DecisionProcedure.predict (#50).
 
     Regression #30 added ``logger.debug`` emission of the deciding phase
     for every predict call so that error analysis can replay decisions.

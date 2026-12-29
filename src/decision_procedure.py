@@ -1,22 +1,21 @@
 """Multi-phase decision procedure for equational implications.
 
-Given (hypothesis_id, target_id), returns TRUE/FALSE prediction.
-Each phase adds precision on top of the previous ones.
+Given (hypothesis_id, target_id), returns a TRUE/FALSE prediction. Phases run
+in this order, and the first one to answer wins:
 
-Phases:
   0: Self-implication (identical equations → TRUE)
   1: Tautology target (E1: x=x → TRUE)
   2: Collapse hypothesis (oracle-labeled → TRUE)
   3: Tautology hypothesis + non-tautology target → FALSE
-  4: Variable analysis (new vars in target → FALSE)
-  5: Substitution detection (target is specialization → TRUE)
-  5a: Equivalence class lookup (same row profile → TRUE)
-  5b: Determined operation detection (e.g. left projection forces magma → TRUE/FALSE)
-  5c: Counterexample testing (canonical + exhaustive 2-element magmas → FALSE)
-  6: Default → FALSE
+  5a: Equivalence class lookup (same oracle row → TRUE)
+  5: Substitution instance (→ TRUE)
+  5b/5c: Proof or counterexample from equation_analyzer (→ TRUE/FALSE)
+  4: New variables in target (→ FALSE, heuristic)
+  6: Default (→ FALSE)
 
-Structural analysis (phases 5b, 5c) is delegated to equation_analyzer.py
-to avoid duplicating logic. See issue #21.
+Phases 2 and 5a read their labels from the answer matrix, so accuracy measured
+with an oracle is not accuracy on unseen equations. Phases 4 and 6 are guesses:
+they run last so that they never override a proof.
 """
 
 from __future__ import annotations
@@ -27,11 +26,9 @@ from dataclasses import dataclass
 from typing import Final, Literal, get_args
 
 from equation_analyzer import (
+    Equation,
     ImplicationVerdict,
     analyze_implication,
-)
-from equation_analyzer import (
-    parse_equation as ea_parse_equation,
 )
 from etp_equations import ETPEquations
 from implication_oracle import ImplicationOracle
@@ -39,12 +36,8 @@ from implication_oracle import ImplicationOracle
 logger = logging.getLogger(__name__)
 
 
-# S3 (#53): the phase taxonomy is a closed set of prefixes. Some phases
-# (P5b/P5c-structural) extend the prefix with a parenthesised sub-phase
-# suffix from equation_analyzer, so the literal type is a Literal of
-# *prefixes*; the runtime check below validates the constructed string
-# against this prefix set so a typo like "P6-defualt" fails fast at
-# construction time rather than slipping through string comparisons.
+# The closed set of phase labels (#53). P5b and P5c carry the analyzer phase in
+# parentheses, for example ``P5b-structural(Phase 6)``.
 DecisionPhase = Literal[
     "P0-self",
     "P1-taut-target",
@@ -55,28 +48,18 @@ DecisionPhase = Literal[
     "P5a-equiv-class",
     "P5b-structural",
     "P5c-structural",
-    "P5bc-parse-error",
     "P6-default",
 ]
 
-# Single source of truth: the runtime tuple is derived from the static
-# Literal alias above, so a new phase prefix only needs to be added in
-# one place. Mirrors the ``_ENCODING`` SoT pattern in implication_oracle.
-_VALID_PHASE_PREFIXES: Final[tuple[str, ...]] = get_args(DecisionPhase)
+_VALID_PHASES: Final[tuple[str, ...]] = get_args(DecisionPhase)
 
 
 @dataclass(frozen=True)
 class PredictionResult:
-    """Outcome of one decision-procedure call.
+    """Outcome of one decision-procedure call (immutable, #43).
 
-    Frozen so downstream consumers (error analysis, reporters) cannot mutate
-    a prediction after the fact (regression #43/I4).
-
-    The ``phase`` field must start with one of ``_VALID_PHASE_PREFIXES``;
-    construction with a typo (e.g. ``"P6-defualt"``) raises ValueError at
-    init time. This makes the closed taxonomy machine-checkable without
-    breaking the existing ``"P5c" in result.phase`` comparison style used
-    in tests (S3 / regression #53).
+    ``phase`` must be a :data:`DecisionPhase`, optionally followed by a
+    parenthesised detail; anything else raises ``ValueError`` (#53).
     """
 
     prediction: bool
@@ -84,11 +67,10 @@ class PredictionResult:
     reason: str
 
     def __post_init__(self) -> None:
-        if not any(self.phase.startswith(p) for p in _VALID_PHASE_PREFIXES):
+        if self.phase.split("(", 1)[0] not in _VALID_PHASES:
             raise ValueError(
-                f"PredictionResult.phase {self.phase!r} is not in the closed taxonomy."
-                f" Allowed prefixes: {_VALID_PHASE_PREFIXES}."
-                " Add to _VALID_PHASE_PREFIXES if introducing a new phase."
+                f"PredictionResult.phase {self.phase!r} is not in the closed taxonomy"
+                f" {_VALID_PHASES}. Add new phases to DecisionPhase."
             )
 
 
@@ -102,24 +84,27 @@ class DecisionProcedure:
     ):
         self.equations = equations
         self.oracle = oracle
-        # Pre-compute collapse set from oracle (ground truth)
-        self._collapse_ids: set[int] = set()
-        if oracle:
-            for eq_id in equations.ids():
-                if oracle.is_collapse(eq_id):
-                    self._collapse_ids.add(eq_id)
+        # Ground truth, when an oracle is available
+        self._collapse_ids: frozenset[int] = frozenset(
+            eq_id for eq_id in equations.ids() if oracle is not None and oracle.is_collapse(eq_id)
+        )
 
     @property
-    def collapse_ids(self) -> set[int]:
+    def collapse_ids(self) -> frozenset[int]:
         return self._collapse_ids
 
     def predict(self, h_id: int, t_id: int) -> PredictionResult:
         """Run the full decision procedure.
 
+        Raises ``KeyError`` if either id is not in the equation catalog.
+
         Logs the deciding phase at ``DEBUG`` level for every call
         (regression #30). Enable via ``logging.getLogger('decision_procedure')
         .setLevel(logging.DEBUG)``.
         """
+        unknown = [eq_id for eq_id in (h_id, t_id) if eq_id not in self.equations]
+        if unknown:
+            raise KeyError(f"predict: unknown equation id(s) {unknown}")
         result = self._predict(h_id, t_id)
         logger.debug("E%d => E%d : %s (%s)", h_id, t_id, result.prediction, result.phase)
         return result
@@ -131,10 +116,10 @@ class DecisionProcedure:
             self._phase_1_taut_target,
             self._phase_2_collapse,
             self._phase_3_taut_hyp,
-            self._phase_4_new_vars,
-            self._phase_5_substitution,
             self._phase_5a_equiv_class,
+            self._phase_5_substitution,
             self._phase_5bc_structural,
+            self._phase_4_new_vars,
         ]
         for phase_fn in phases:
             result = phase_fn(h_id, t_id)
@@ -148,7 +133,7 @@ class DecisionProcedure:
         return None
 
     def _phase_1_taut_target(self, h_id: int, t_id: int) -> PredictionResult | None:
-        if t_id in self.equations and self.equations[t_id].is_tautology:
+        if self.equations[t_id].is_tautology:
             return PredictionResult(True, "P1-taut-target", "Target is tautology")
         return None
 
@@ -158,25 +143,22 @@ class DecisionProcedure:
         return None
 
     def _phase_3_taut_hyp(self, h_id: int, t_id: int) -> PredictionResult | None:
-        if h_id in self.equations and self.equations[h_id].is_tautology:
+        if self.equations[h_id].is_tautology:
             return PredictionResult(False, "P3-taut-hyp", "Tautology implies only itself")
         return None
 
     def _phase_4_new_vars(self, h_id: int, t_id: int) -> PredictionResult | None:
-        if h_id in self.equations and t_id in self.equations:
-            new_vars = self.equations.vars_in_target_not_in_hypothesis(h_id, t_id)
-            if new_vars:
-                return PredictionResult(
-                    False, "P4-new-vars", f"Target has new variable(s): {new_vars}"
-                )
+        new_vars = self.equations.vars_in_target_not_in_hypothesis(h_id, t_id)
+        if new_vars:
+            return PredictionResult(
+                False,
+                "P4-new-vars",
+                f"Target has new variable(s) {sorted(new_vars)}; heuristic default FALSE, no proof",
+            )
         return None
 
     def _phase_5_substitution(self, h_id: int, t_id: int) -> PredictionResult | None:
-        if (
-            h_id in self.equations
-            and t_id in self.equations
-            and self.equations.is_substitution_instance(h_id, t_id)
-        ):
+        if self.equations.is_substitution_instance(h_id, t_id):
             return PredictionResult(
                 True, "P5-substitution", "Target is substitution instance of hypothesis"
             )
@@ -196,29 +178,13 @@ class DecisionProcedure:
         return None
 
     def _phase_5bc_structural(self, h_id: int, t_id: int) -> PredictionResult | None:
-        if h_id not in self.equations or t_id not in self.equations:
+        h, t = self.equations[h_id], self.equations[t_id]
+        result = analyze_implication(Equation(h.lhs, h.rhs), Equation(t.lhs, t.rhs))
+        if result.verdict is ImplicationVerdict.UNKNOWN:
             return None
-        try:
-            h_eq = ea_parse_equation(self.equations[h_id].text)
-            t_eq = ea_parse_equation(self.equations[t_id].text)
-            ea_result = analyze_implication(h_eq, t_eq)
-            if ea_result.verdict == ImplicationVerdict.TRUE:
-                return PredictionResult(
-                    True, f"P5b-structural({ea_result.phase})", ea_result.reason
-                )
-            if ea_result.verdict == ImplicationVerdict.FALSE:
-                return PredictionResult(
-                    False, f"P5c-structural({ea_result.phase})", ea_result.reason
-                )
-        except (ValueError, KeyError) as exc:
-            logger.warning(
-                "Structural analysis failed for E%d=>E%d — equation text may be malformed: %s",
-                h_id,
-                t_id,
-                exc,
-            )
-            return PredictionResult(False, "P5bc-parse-error", f"Parser failed: {exc}")
-        return None
+        if result.verdict is ImplicationVerdict.TRUE:
+            return PredictionResult(True, f"P5b-structural({result.phase})", result.reason)
+        return PredictionResult(False, f"P5c-structural({result.phase})", result.reason)
 
     def predict_bool(self, h_id: int, t_id: int) -> bool:
         """Simple bool prediction for accuracy evaluation."""

@@ -89,7 +89,7 @@ class TestSharedParser:
 
 
 class TestParserErrorPaths:
-    """Cover every parser error branch (NEW-I7 / #59).
+    """Cover every parser error branch (#59).
 
     Coverage previously missed each of these branches; one bad refactor
     could silently flip the wrong error class without a regression
@@ -123,9 +123,7 @@ class TestParserErrorPaths:
 
     @pytest.mark.unit
     def test_op_term_with_missing_left_child_rejected(self):
-        # NEW-I4 (#58) — Term construction now validates the OP/VAR
-        # invariant; previously this produced a "successful" Term that
-        # only failed at access via _lr().
+        # Fails at construction, not later on access via _lr() (#58).
         with pytest.raises(ValueError, match="OP node must have both left and right"):
             Term(NodeType.OP, left=None, right=var("x"))
 
@@ -162,7 +160,7 @@ class TestParseTermStandalone:
 
 
 class TestLrDefensiveGuardWhenInvariantBypassed:
-    """Coverage: _lr's defensive raise (line 73 of term.py).
+    """``_lr`` raises on an OP node that lost a child.
 
     Term.__post_init__ enforces OP-with-children at construction, but the
     _lr() check remains as defence in depth. To exercise it, bypass the

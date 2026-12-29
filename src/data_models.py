@@ -8,7 +8,8 @@ used across the Python codebase (src/, tla/python/, experiments/).
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import cast
+
+from cayley import freeze_table
 
 
 class Property(Enum):
@@ -89,60 +90,25 @@ class AlgebraicEquation:
 class Magma:
     """A finite magma with carrier set and binary operation.
 
-    Stores the Cayley table as a tuple-of-tuples (``operation[i][j] = i * j``).
-    The dataclass is frozen and the table is hashable, so a constructed
-    ``Magma`` cannot have its operation mutated post-hoc (S8 / regression
-    #55: ``m.operation[0][0] = 99`` previously produced an invalid magma
-    with no error). Callers may still pass ``list[list[int]]`` for
-    convenience; ``__post_init__`` deep-copies into tuples via
-    ``object.__setattr__`` (the standard escape hatch for frozen
-    dataclasses).
+    Stores the Cayley table as nested tuples (``operation[i][j] = i * j``), so
+    a constructed ``Magma`` is hashable and cannot be edited into an invalid
+    one (#55). Lists are accepted and converted.
 
     The carrier set is always ``range(size)``, exposed via the computed
     ``elements`` property so it cannot drift from ``size`` (regression #39).
     """
 
     size: int
-    # Accepts lists or tuples at construction; normalised to tuples in
-    # __post_init__ so the dataclass remains hashable and the table is
-    # immutable for downstream consumers.
     operation: tuple[tuple[int, ...], ...]
 
-    def __post_init__(self):
-        if self.size < 1:
-            raise ValueError(f"Magma size must be at least 1, got {self.size}")
-        if len(self.operation) != self.size:
-            raise ValueError(
-                f"Operation table must have {self.size} rows, got {len(self.operation)}"
-            )
-        for i, row in enumerate(self.operation):
-            if len(row) != self.size:
-                raise ValueError(f"Row {i} must have {self.size} columns, got {len(row)}")
-            for j, val in enumerate(row):
-                if not (0 <= val < self.size):
-                    raise ValueError(f"Entry [{i}][{j}]={val} out of range [0, {self.size})")
-        # Freeze the table: deep-convert any list-of-list to tuple-of-tuple
-        # so callers who pass a mutable nested list cannot retroactively
-        # invalidate this magma. Frozen dataclasses forbid normal
-        # assignment in __post_init__ — object.__setattr__ is the
-        # standard escape hatch for one-shot normalisation.
-        if not (
-            isinstance(self.operation, tuple)
-            and all(isinstance(row, tuple) for row in self.operation)
-        ):
-            object.__setattr__(
-                self,
-                "operation",
-                tuple(tuple(row) for row in self.operation),
-            )
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operation", freeze_table(self.size, self.operation))
 
     @property
     def elements(self) -> tuple[int, ...]:
         """Carrier set, always ``(0, 1, ..., size-1)``.
 
-        Previously a stored field (duplicated ``range(size)`` at every call
-        site). Exposed as a property so the invariant is expressed in one
-        place and cannot drift from ``size``.
+        Computed, so it cannot drift from ``size``.
         """
         return tuple(range(self.size))
 
@@ -197,7 +163,7 @@ class Magma:
         :class:`Magma` requires a 0-indexed contiguous carrier. When
         ``carrier`` is supplied, it must equal ``range(size)`` or
         ``ValueError`` is raised. ``carrier=None`` infers the size from
-        ``op_dict``'s keys; new callers should prefer that form (S9 / #55).
+        ``op_dict``'s keys; new callers should prefer that form (#55).
         """
         if carrier is not None:
             size = len(carrier)
@@ -227,22 +193,19 @@ class Magma:
                 " Re-index your operation table so keys are 0..size-1, or"
                 " pass carrier=None to infer size from op_dict."
             )
-        return cls(
-            size=size,
-            operation=cast(
-                tuple[tuple[int, ...], ...],
-                tuple(tuple(row) for row in table_rows),
-            ),
-        )
+        return cls(size=size, operation=tuple(map(tuple, table_rows)))
 
     def to_tla(self) -> str:
-        """Convert to TLA+ representation."""
-        op_str = ", ".join(
-            f"<<{a}, {b}>> |-> {self.operation[a][b]}"
-            for a in range(self.size)
-            for b in range(self.size)
+        """Render the operation as a TLA+ function on pairs.
+
+        Record syntax (``|->``) only takes field names, so each entry is a
+        one-point function and ``@@`` merges them. Both operators come from
+        the standard ``TLC`` module.
+        """
+        entries = " @@ ".join(
+            f"<<{a}, {b}>> :> {self.operation[a][b]}" for a in self.elements for b in self.elements
         )
-        return f"[{op_str}]"
+        return f"({entries})"
 
 
 @dataclass

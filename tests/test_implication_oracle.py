@@ -247,6 +247,14 @@ class TestEquivalenceClass:
         assert oracle.equivalence_class(1) != oracle.equivalence_class(2)
         assert oracle.equivalence_class(1) != oracle.equivalence_class(4)
 
+    def test_proven_and_conjectured_rows_share_a_class(self, tmp_path: Path):
+        """Classes compare truth values, not how each one was established."""
+        csv_path = tmp_path / "mixed.csv"
+        csv_path.write_text("3,4,-3\n4,3,-4\n3,3,3\n", encoding="utf-8")
+        oracle = ImplicationOracle(csv_path)
+        assert oracle.equivalence_class(1) == oracle.equivalence_class(2)
+        assert set(oracle.equivalence_classes.values()) == {frozenset({1, 2}), frozenset({3})}
+
     def test_out_of_range_returns_none(self, oracle: ImplicationOracle):
         """Out-of-range equation ID returns None."""
         assert oracle.equivalence_class(99) is None
@@ -278,11 +286,10 @@ class TestEquivalenceClass:
         assert classes[eq2_class] == {2}
 
     def test_equivalence_classes_values_are_immutable(self, oracle: ImplicationOracle):
-        """Regression #52/M4: returned class members must be frozenset.
+        """Returned class members must be frozenset (#52).
 
-        Previously a caller could do
-        ``oracle.equivalence_classes[cid].discard(eq_id)`` and silently
-        corrupt the cached row-profile mapping.
+        With plain sets, ``oracle.equivalence_classes[cid].discard(eq_id)``
+        would silently corrupt the cached row-profile mapping.
         """
         classes = oracle.equivalence_classes
         for cid, members in classes.items():
@@ -291,7 +298,7 @@ class TestEquivalenceClass:
             )
 
     def test_equivalence_classes_dict_is_immutable(self, oracle: ImplicationOracle):
-        """Regression #52/M4: the outer mapping must also reject mutation."""
+        """The outer mapping must also reject mutation (#52)."""
         classes = oracle.equivalence_classes
         # MappingProxyType raises TypeError on mutation; a plain dict would not.
         with pytest.raises(TypeError):
@@ -307,7 +314,7 @@ class TestEquivalenceClass:
 
 
 class TestVerifyDigestEarlyReturn:
-    """Coverage: line 108 of implication_oracle.py — _verify_digest's
+    """``_verify_digest``'s
     early return when no expected digest was supplied. The caller
     already gates on this condition, but the defensive guard is the
     second line of defence and worth pinning.
@@ -325,7 +332,7 @@ class TestVerifyDigestEarlyReturn:
 
 
 class TestAccuracyOfNoneSentinel:
-    """Coverage: line 338 — accuracy_of skips matrix cells where
+    """``accuracy_of`` skips matrix cells where
     decode_truth returns None. The CSV validator normally rejects such
     values at load time; mutate the matrix directly to exercise the
     defensive skip.
@@ -346,11 +353,10 @@ class TestAccuracyOfNoneSentinel:
 
 
 class TestEquivDataNamedAccess:
-    """Feature: _equiv_data uses NamedTuple for self-documenting access (S5 / #53).
+    """Feature: _equiv_data uses NamedTuple for self-documenting access (#53).
 
-    Replaces a positional ``tuple[dict, dict]`` whose ``[0]`` vs ``[1]``
-    indexing was bug-prone (transposing them returns a frozenset where an
-    int was expected).
+    Transposing two positional dicts would return a frozenset where an int
+    is expected.
     """
 
     def test_equiv_data_has_named_fields(self, oracle: ImplicationOracle):
@@ -369,7 +375,7 @@ class TestEquivDataNamedAccess:
 
 
 class TestEncodingSingleSourceOfTruth:
-    """Feature: _ENCODING drives both decode_truth and _VALID_VALUES (S4 / #53)."""
+    """Feature: _ENCODING drives both decode_truth and _VALID_VALUES (#53)."""
 
     def test_decode_truth_consistent_with_valid_values(self):
         for raw, expected in _ENCODING.items():
@@ -377,6 +383,13 @@ class TestEncodingSingleSourceOfTruth:
         # Anything outside the encoding decodes to None.
         assert ImplicationOracle.decode_truth(0) is None
         assert ImplicationOracle.decode_truth(99) is None
+
+    @pytest.mark.parametrize("value", [3.9, -3.5, "3", None, 0])
+    def test_decode_truth_does_not_round_or_convert(self, value):
+        assert ImplicationOracle.decode_truth(value) is None
+
+    def test_decode_truth_accepts_numpy_integers(self):
+        assert ImplicationOracle.decode_truth(np.int8(-4)) is False
 
     def test_valid_values_subset_of_encoding(self):
         # Every value the validator accepts must have a known truth-mapping.
@@ -423,6 +436,21 @@ class TestShapeValidation:
             for row in matrix:
                 writer.writerow(row)
         with pytest.raises(ValueError, match="value|encoding"):
+            ImplicationOracle(csv_path)
+
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            ("", "is empty"),
+            ("3,3\n3,x\n", "row 2.*'x'"),
+            ("3,3\n3,\n", "row 2"),
+            ("3,3\n300,3\n", "value 300 at row 2, column 1"),
+        ],
+    )
+    def test_malformed_file_names_the_problem(self, tmp_path: Path, content: str, message: str):
+        csv_path = tmp_path / "bad.csv"
+        csv_path.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
             ImplicationOracle(csv_path)
 
     def test_missing_file_raises_clear_error(self, tmp_path: Path):
@@ -475,6 +503,12 @@ class TestSha256Verification:
         sidecar = oracle_csv.with_suffix(oracle_csv.suffix + ".sha256")
         sidecar.write_text(f"{'0' * 64}  {oracle_csv.name}\n", encoding="utf-8")
         with pytest.raises(ValueError, match="checksum mismatch"):
+            ImplicationOracle(oracle_csv)
+
+    def test_blank_sidecar_rejected(self, oracle_csv: Path):
+        """A blank sidecar must not switch verification off."""
+        oracle_csv.with_suffix(".csv.sha256").write_text("\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="is empty"):
             ImplicationOracle(oracle_csv)
 
     def test_explicit_kwarg_overrides_sidecar(self, oracle_csv: Path):

@@ -1,17 +1,4 @@
-"""Tests for Python → Lean 4 counterexample bridge (issue #32).
-
-Feature: generate Lean 4 source that witnesses a FALSE implication.
-
-Given a ``CounterexampleMagma`` and the two equation texts, emit a Lean
-``example`` statement where the carrier is a ``Fin n`` type with a
-match-based binary operation. The generated source should be parseable
-by Lean 4 (matching Mathlib conventions) without needing the full proof
-written out — a ``decide`` tactic or ``native_decide`` closes the
-carrier-level check.
-
-Acceptance criteria (from #32):
-- Python → Lean 4 counterexample generation works for 2-element magmas.
-"""
+"""Tests for the Python → Lean 4 counterexample bridge (issues #32, #64)."""
 
 from __future__ import annotations
 
@@ -21,312 +8,99 @@ import subprocess
 
 import pytest
 
-from lean_bridge import counterexample_to_lean, counterexample_to_lean_theorem
+from equation_analyzer import CANONICAL_MAGMAS
+from lean_bridge import counterexample_to_lean_theorem
+
+LEFT_PROJECTION = [[0, 0], [1, 1]]
 
 
-class TestCounterexampleToLean:
+def emit(**overrides) -> str:
+    args = {
+        "h_text": "x * y = x",
+        "t_text": "x * y = y * x",
+        "magma_name": "LP",
+        "magma_size": 2,
+        "magma_table": LEFT_PROJECTION,
+    }
+    return counterexample_to_lean_theorem(**(args | overrides))
+
+
+class TestEmittedTheorem:
     @pytest.mark.unit
-    def test_emits_fin_type_carrier(self):
-        """The generated Lean source references ``Fin 2`` for a 2-element magma."""
-        lean = counterexample_to_lean(
-            h_text="x * y = y * x",
-            t_text="x * y = x",
-            magma_name="N1",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 0]],
+    def test_exact_operation_and_statement(self):
+        """The table is not symmetric and H and T differ in shape, so swapping
+        operands, rows with columns, sides, or H with T changes the text."""
+        lean = emit(
+            h_text="x * y = x",
+            t_text="(x * y) * z = x * (y * z)",
+            magma_name="A",
+            magma_table=[[0, 1], [0, 0]],
+            theorem_name="a_thm",
         )
-        assert "Fin 2" in lean
-
-    @pytest.mark.unit
-    def test_emits_example_header(self):
-        """Output contains an ``example`` declaration — the standard Lean 4 idiom
-        for anonymous proof obligations."""
-        lean = counterexample_to_lean(
-            h_text="x * y = y * x",
-            t_text="x * y = x",
-            magma_name="N1",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 0]],
+        definition, theorem = lean.split("\n\n", 1)[1].split("\n\n")
+        assert definition == (
+            "def op_A : Fin 2 → Fin 2 → Fin 2\n"
+            "  | ⟨0, _⟩, ⟨0, _⟩ => ⟨0, by decide⟩\n"
+            "  | ⟨0, _⟩, ⟨1, _⟩ => ⟨1, by decide⟩\n"
+            "  | ⟨1, _⟩, ⟨0, _⟩ => ⟨0, by decide⟩\n"
+            "  | ⟨1, _⟩, ⟨1, _⟩ => ⟨0, by decide⟩"
         )
-        assert "example" in lean
-
-    @pytest.mark.unit
-    def test_encodes_cayley_table(self):
-        """Every cell of the magma table appears in the generated source so a
-        reader can reconstruct the witness from the Lean file alone."""
-        table = [[0, 0], [1, 0]]
-        lean = counterexample_to_lean(
-            h_text="x * y = y * x",
-            t_text="x * y = x",
-            magma_name="N1",
-            magma_size=2,
-            magma_table=table,
+        assert theorem == (
+            "theorem a_thm :\n"
+            "    ¬ ((∀ v0 v1 : Fin 2, op_A (v0) (v1) = v0) → "
+            "(∀ v0 v1 v2 : Fin 2, op_A (op_A (v0) (v1)) (v2) = op_A (v0) (op_A (v1) (v2))))"
+            " := by decide\n"
         )
-        # At minimum, the table's corner entries must appear as literal 0s and 1s
-        # and reference pattern matching on Fin 2.
-        assert "match" in lean or "| " in lean
 
     @pytest.mark.unit
-    def test_references_hypothesis_and_target(self):
-        """Comments in the generated source cite H and T so the file is
-        self-documenting."""
-        lean = counterexample_to_lean(
-            h_text="x * y = y * x",
-            t_text="x * y = x",
-            magma_name="N1",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 0]],
-        )
-        assert "x * y = y * x" in lean
-        assert "x * y = x" in lean
-
-
-class TestCounterexampleToLeanValidation:
-    @pytest.mark.unit
-    def test_rejects_non_square_table(self):
-        with pytest.raises(ValueError, match="square"):
-            counterexample_to_lean(
-                h_text="x = y",
-                t_text="x = x",
-                magma_name="bad",
-                magma_size=2,
-                magma_table=[[0, 0], [1]],  # row 1 is short
-            )
+    def test_header_describes_the_parsed_equations(self):
+        lean = emit(h_text="x1 * x2 = x2 * x1", t_text="fun * y = fun")
+        assert "--   H: (v0 * v1) = (v1 * v0)\n" in lean
+        assert "--   T: (v0 * v1) = v0\n" in lean
+        # Neither the digit-bearing names nor the Lean keyword is emitted.
+        assert "x1" not in lean and "fun" not in lean
 
     @pytest.mark.unit
-    def test_rejects_size_mismatch(self):
-        with pytest.raises(ValueError, match="size"):
-            counterexample_to_lean(
-                h_text="x = y",
-                t_text="x = x",
-                magma_name="bad",
-                magma_size=3,  # claims 3 but table is 2x2
-                magma_table=[[0, 0], [1, 0]],
-            )
+    def test_accepts_the_projects_own_magmas(self):
+        for magma in CANONICAL_MAGMAS:
+            lean = emit(magma_name=magma.name, magma_size=magma.size, magma_table=magma.table)
+            assert re.search(r"^def op_[A-Za-z0-9_]+ : Fin", lean, re.MULTILINE), magma.name
 
-    @pytest.mark.unit
-    def test_rejects_entry_out_of_range(self):
-        """Cayley table entries must be indices into the carrier (``[0, size)``)."""
-        with pytest.raises(ValueError, match="outside"):
-            counterexample_to_lean(
-                h_text="x = y",
-                t_text="x = x",
-                magma_name="bad",
-                magma_size=2,
-                magma_table=[[0, 2], [1, 0]],  # cell (0,1)=2 is out of range
-            )
 
+class TestRejectedInput:
     @pytest.mark.unit
-    def test_rejects_empty_magma_name(self):
-        """NEW-C6: empty ``magma_name`` produces ``def op_`` — not a valid Lean
-        identifier. Reject at the boundary instead of emitting broken Lean."""
+    @pytest.mark.parametrize("name", ["", "   ", "()", "A\n#exit", "A\r#exit", "A\u2028x"])
+    def test_magma_name(self, name: str):
         with pytest.raises(ValueError, match="magma_name"):
-            counterexample_to_lean(
-                h_text="x = y",
-                t_text="x = x",
-                magma_name="",
-                magma_size=2,
-                magma_table=[[0, 0], [1, 1]],
-            )
+            emit(magma_name=name)
 
     @pytest.mark.unit
-    def test_rejects_whitespace_only_magma_name(self):
-        """NEW-C6: whitespace-only name reduces to an empty identifier after
-        sanitisation; reject it the same way as an empty name."""
-        with pytest.raises(ValueError, match="magma_name"):
-            counterexample_to_lean(
-                h_text="x = y",
-                t_text="x = x",
-                magma_name="   ",
-                magma_size=2,
-                magma_table=[[0, 0], [1, 1]],
-            )
+    @pytest.mark.parametrize("name", ["", "a b", "1a", "t : True := trivial\n#exit", "a\n"])
+    def test_theorem_name(self, name: str):
+        with pytest.raises(ValueError, match="theorem_name"):
+            emit(theorem_name=name)
 
     @pytest.mark.unit
-    def test_rejects_zero_size(self):
-        """NEW-C6: ``magma_size=0`` produces a ``def`` with zero match arms,
-        which is uncompilable and meaningless as a witness."""
-        with pytest.raises(ValueError, match="magma_size"):
-            counterexample_to_lean(
-                h_text="x = y",
-                t_text="x = x",
-                magma_name="z",
-                magma_size=0,
-                magma_table=[],
-            )
+    @pytest.mark.parametrize(
+        ("size", "table"),
+        [
+            (0, []),
+            (-1, []),
+            (3, [[0, 0], [1, 0]]),
+            (2, [[0, 0], [1]]),
+            (2, [[0, 2], [1, 0]]),
+            (2, [[0, -1], [1, 0]]),
+        ],
+    )
+    def test_table(self, size: int, table: list[list[int]]):
+        with pytest.raises(ValueError, match="size|rows|columns|range"):
+            emit(magma_size=size, magma_table=table)
 
     @pytest.mark.unit
-    def test_rejects_negative_size(self):
-        """NEW-C6: negative size is meaningless and would underflow the table
-        validation; reject explicitly with a clear message."""
-        with pytest.raises(ValueError, match="magma_size"):
-            counterexample_to_lean(
-                h_text="x = y",
-                t_text="x = x",
-                magma_name="z",
-                magma_size=-1,
-                magma_table=[],
-            )
-
-
-class TestCounterexampleToLeanSanitizer:
-    """N5 / NEW-I6: ``op_name`` sanitisation must produce valid Lean
-    identifiers (``[A-Za-z0-9_]`` after the ``op_`` prefix) even for the
-    parens-laden names already used by ``CANONICAL_MAGMAS``."""
-
-    @pytest.mark.unit
-    def test_sanitizer_handles_parens(self):
-        """``"N1 (Non-comm Non-assoc)"`` → identifier without parens."""
-
-        lean = counterexample_to_lean(
-            h_text="x = y",
-            t_text="x = x",
-            magma_name="N1 (Non-comm Non-assoc)",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 0]],
-        )
-        op_decl_line = next(line for line in lean.splitlines() if line.startswith("def op_"))
-        identifier = op_decl_line.split()[1]
-        assert re.fullmatch(r"op_[A-Za-z0-9_]+", identifier), (
-            f"Generated identifier {identifier!r} contains non-identifier chars"
-        )
-        assert identifier.startswith("op_N1")
-
-    @pytest.mark.unit
-    def test_sanitizer_handles_z3_z3z(self):
-        """``"Z3 (Z/3Z addition)"`` (a real ``CANONICAL_MAGMAS`` entry) must
-        produce a valid identifier — the previous narrow strip would emit
-        ``op_Z3_(Z_3Z_addition)`` (parens leak through)."""
-        lean = counterexample_to_lean(
-            h_text="x = y",
-            t_text="x = x",
-            magma_name="Z3 (Z/3Z addition)",
-            magma_size=3,
-            magma_table=[[0, 1, 2], [1, 2, 0], [2, 0, 1]],
-        )
-        op_decl_line = next(line for line in lean.splitlines() if line.startswith("def op_"))
-        identifier = op_decl_line.split()[1]
-        # Lean identifier rule: ASCII alphanumerics and underscore
-
-        assert re.fullmatch(r"op_[A-Za-z0-9_]+", identifier), (
-            f"Generated identifier {identifier!r} contains non-identifier chars"
-        )
-
-
-# ---------------------------------------------------------------------------
-# Issue #64: real theorem emission with `decide` discharge
-# ---------------------------------------------------------------------------
-
-
-class TestCounterexampleToLeanTheorem:
-    """Feature: emit a real Lean 4 theorem proving ``¬(H → T)`` (#64).
-
-    The previous ``counterexample_to_lean`` API emitted scaffolding with a
-    ``True := by trivial`` body that does not witness the implication.
-    The new API translates H and T into Lean propositions over the
-    synthesised binary operation and discharges via ``decide``.
-    """
-
-    @pytest.mark.unit
-    def test_emits_decide_theorem_body(self):
-        lean = counterexample_to_lean_theorem(
-            h_text="x * y = x",
-            t_text="x * y = y * x",
-            magma_name="LP",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 1]],
-        )
-        assert ":= by decide" in lean
-        assert "theorem h_not_implies_t" in lean
-        # The negation-of-implication form is what makes ¬(H → T) ≡ H ∧ ¬T,
-        # which decide can evaluate directly on the finite carrier.
-        assert "¬ ((" in lean
-
-    @pytest.mark.unit
-    def test_translates_propositions_over_op_name(self):
-        lean = counterexample_to_lean_theorem(
-            h_text="x * y = x",
-            t_text="x * y = y * x",
-            magma_name="LP",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 1]],
-        )
-        # The propositions should reference op_LP, not the parser's '*'.
-        assert "op_LP (x) (y)" in lean
-        # Universally quantified over Fin 2 — the variables collected
-        # alphabetically so output is deterministic.
-        assert "∀ x y : Fin 2," in lean
-
-    @pytest.mark.unit
-    def test_single_var_equation_emits_no_binder(self):
-        """An equation like ``x = x`` has no quantifier variables — the
-        binder must be elided to avoid an empty ``∀ : Fin n,`` token.
-        """
-        lean = counterexample_to_lean_theorem(
-            h_text="x = x",
-            t_text="x = x",
-            magma_name="LP",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 1]],
-        )
-        # `x` IS quantified (it's a free variable in the term parse), so
-        # we expect ∀ x : Fin 2, here. The "no variables" path applies
-        # only to ground terms which the project's parser does not produce.
-        assert "∀ x : Fin 2," in lean
-
-    @pytest.mark.unit
-    def test_custom_theorem_name_propagated(self):
-        lean = counterexample_to_lean_theorem(
-            h_text="x * y = x",
-            t_text="x * y = y * x",
-            magma_name="LP",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 1]],
-            theorem_name="lp_breaks_commutativity",
-        )
-        assert "theorem lp_breaks_commutativity" in lean
-
-    @pytest.mark.unit
-    def test_validation_inherited_from_emit_op_def(self):
-        with pytest.raises(ValueError, match="magma_size must be positive"):
-            counterexample_to_lean_theorem(
-                h_text="x = x",
-                t_text="x = x",
-                magma_name="LP",
-                magma_size=0,
-                magma_table=[],
-            )
-
-    @pytest.mark.unit
-    def test_unparsable_equation_raises(self):
+    @pytest.mark.parametrize("text", ["not an equation", "x ⊕ y = x", "x * = y"])
+    def test_equation(self, text: str):
         with pytest.raises(ValueError):
-            counterexample_to_lean_theorem(
-                h_text="not an equation",  # No '='.
-                t_text="x = x",
-                magma_name="LP",
-                magma_size=2,
-                magma_table=[[0, 0], [1, 1]],
-            )
-
-    @pytest.mark.unit
-    def test_emits_op_def_consistent_with_legacy_api(self):
-        """The new API and the legacy placeholder must produce the SAME
-        ``def op_<name>`` block — only the body after differs.
-        """
-        kwargs = dict(
-            h_text="x * y = x",
-            t_text="x * y = y * x",
-            magma_name="LP",
-            magma_size=2,
-            magma_table=[[0, 0], [1, 1]],
-        )
-        legacy = counterexample_to_lean(**kwargs)
-        theorem = counterexample_to_lean_theorem(**kwargs)
-        # Compare the operation-definition blocks line-by-line.
-        legacy_def = [ln for ln in legacy.splitlines() if "op_LP" in ln or "⟨" in ln]
-        theorem_def = [ln for ln in theorem.splitlines() if "op_LP" in ln or "⟨" in ln]
-        # The op def lines (5 = signature + 4 match arms) appear in both.
-        assert legacy_def[:5] == theorem_def[:5]
+            emit(h_text=text)
 
 
 # ---------------------------------------------------------------------------
@@ -355,13 +129,7 @@ _LEAN_E2E_SAMPLES: list[tuple[str, str, str, int, list[list[int]]]] = [
 
 
 class TestLeanE2EVerification:
-    """Opt-in cross-language test: run ``lean`` on each emitted snippet.
-
-    Skips automatically when the ``lean`` binary isn't on PATH so CI
-    without a Lean toolchain stays green; actual verification happens
-    when ``make lean-check`` or a developer with Lean installed runs
-    ``pytest -m cross_language``.
-    """
+    """Run ``lean`` on each emitted snippet (``pytest -m cross_language``)."""
 
     @pytest.mark.cross_language
     @pytest.mark.parametrize(

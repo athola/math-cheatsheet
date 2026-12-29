@@ -8,9 +8,12 @@ Feature: Shared equation tokenization
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from equation_parser_utils import tokenize_equation
+from term import parse_equation_terms
 
 
 class TestTokenizeEquation:
@@ -90,50 +93,28 @@ class TestTokenizeEquation:
         assert tokenize_equation("x = x") == ["x", "=", "x"]
 
 
-class TestUnknownCharsSurfacing:
-    """Feature: tokenize_equation surfaces unrecognised characters (S6 / #54).
-
-    Previous behaviour silently dropped digits, punctuation, and stray
-    unicode operators, so ``x1 * y`` and ``x * y`` produced the same tokens.
-    Now the dropped characters trigger a warning by default and raise under
-    ``strict=True``.
-    """
+class TestVariableNames:
+    @pytest.mark.unit
+    def test_digits_belong_to_the_name(self):
+        """``x1`` and ``x2`` are different variables, not two copies of ``x``."""
+        assert tokenize_equation("x1 * x2 = x2") == ["x1", "*", "x2", "=", "x2"]
 
     @pytest.mark.unit
-    def test_digit_in_variable_warns(self):
-        with pytest.warns(UserWarning, match="dropped 1 unrecognised char"):
-            tokens = tokenize_equation("x1 * y")
-        # Existing behaviour preserved for non-strict callers: stray chars
-        # are dropped but the rest tokenises.
-        assert tokens == ["x", "*", "y"]
+    @pytest.mark.parametrize("text", ["x1 * x2 = x2 * x1", "x1*x2=x2*x1"])
+    def test_numbered_commutativity_is_not_a_tautology(self, text: str):
+        lhs, rhs = parse_equation_terms(text)
+        assert lhs != rhs
+        assert lhs.variables() == {"x1", "x2"}
+
+
+class TestUnknownCharacters:
+    """Dropping a character would silently change which law is analysed (#54)."""
 
     @pytest.mark.unit
-    def test_unknown_unicode_operator_warns(self):
-        with pytest.warns(UserWarning, match="dropped"):
-            tokens = tokenize_equation("x ⊕ y")
-        assert tokens == ["x", "y"]
-
-    @pytest.mark.unit
-    def test_strict_mode_raises(self):
-        with pytest.raises(ValueError, match="dropped"):
-            tokenize_equation("x1 * y", strict=True)
-
-    @pytest.mark.unit
-    def test_strict_mode_passes_clean_input(self):
-        # A clean input must not raise even with strict=True.
-        assert tokenize_equation("x * y = y * x", strict=True) == [
-            "x",
-            "*",
-            "y",
-            "=",
-            "y",
-            "*",
-            "x",
-        ]
-
-    @pytest.mark.unit
-    def test_message_truncates_offender_list(self):
-        # Six unknown characters should produce a "+1 more" suffix so the
-        # message stays bounded for pathological inputs.
-        with pytest.warns(UserWarning, match=r"\+1 more"):
-            tokenize_equation("123456")
+    @pytest.mark.parametrize(
+        ("text", "char", "position"),
+        [("x ⊕ y", "⊕", 2), ("1x * y", "1", 0), ("x_1 * y", "_", 1), ("x * y'", "'", 5)],
+    )
+    def test_raises_with_location(self, text: str, char: str, position: int):
+        with pytest.raises(ValueError, match=re.escape(f"{char!r} at position {position}")):
+            tokenize_equation(text)

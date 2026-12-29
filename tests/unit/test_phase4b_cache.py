@@ -100,8 +100,8 @@ class TestPhase4bRegression:
 
 
 class TestSize2SatisfactionsCacheBound:
-    """NEW-I5 (#58): the cache is bounded so long-running consumers cannot
-    leak memory linearly in the number of distinct equations seen.
+    """The cache is bounded so long-running consumers cannot leak memory
+    linearly in the number of distinct equations seen (#58).
     """
 
     @pytest.mark.unit

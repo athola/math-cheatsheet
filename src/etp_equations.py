@@ -14,12 +14,13 @@ Structural features extracted:
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
 from implication_oracle import ImplicationOracle
-from term import Term, canonical_var_op_sides, op, parse_equation_terms, var
+from term import Term, canonical_var_op_sides, is_instance, op, parse_equation_terms, var
 
 __all__ = [
     "Term",
@@ -34,32 +35,42 @@ __all__ = [
 StructuralClass = Literal["tautology", "collapse", "trivial_lhs", "trivial_rhs", "balanced"]
 
 
-@dataclass
+@dataclass(frozen=True)
 class Equation:
-    """A parsed equation with structural metadata."""
+    """A parsed equation. Structural features are computed once, on demand."""
 
     id: int
     text: str
     lhs: Term
     rhs: Term
 
-    # Cached structural features
-    variables: frozenset[str] = field(default_factory=frozenset)
-    var_count: int = 0
-    max_depth: int = 0
-    total_ops: int = 0
-    lhs_is_var: bool = False
-    rhs_is_var: bool = False
-    is_tautology: bool = False
+    @cached_property
+    def variables(self) -> frozenset[str]:
+        return frozenset(self.lhs.variables() | self.rhs.variables())
 
-    def __post_init__(self):
-        self.variables = self.lhs.variables() | self.rhs.variables()
-        self.var_count = len(self.variables)
-        self.max_depth = max(self.lhs.depth(), self.rhs.depth())
-        self.total_ops = self.lhs.size() + self.rhs.size()
-        self.lhs_is_var = self.lhs.is_var
-        self.rhs_is_var = self.rhs.is_var
-        self.is_tautology = self.lhs == self.rhs
+    @property
+    def var_count(self) -> int:
+        return len(self.variables)
+
+    @cached_property
+    def max_depth(self) -> int:
+        return max(self.lhs.depth(), self.rhs.depth())
+
+    @cached_property
+    def total_ops(self) -> int:
+        return self.lhs.size() + self.rhs.size()
+
+    @property
+    def lhs_is_var(self) -> bool:
+        return self.lhs.is_var
+
+    @property
+    def rhs_is_var(self) -> bool:
+        return self.rhs.is_var
+
+    @cached_property
+    def is_tautology(self) -> bool:
+        return self.lhs == self.rhs
 
 
 def parse_equation(eq_id: int, text: str) -> Equation:
@@ -83,12 +94,9 @@ class ETPEquations:
         """Parse every non-blank line as one equation.
 
         Collects all parse failures and raises them as a single
-        :class:`ExceptionGroup` so the caller sees the full inventory of
-        malformed lines instead of just the first (NEW-I9 / regression #61).
-        Successfully parsed equations remain available via ``self.equations``
-        when an :class:`ExceptionGroup` is raised — a partial dataset is
-        useful for diagnostic tooling that wants to render what *did* load
-        alongside the errors.
+        :class:`ExceptionGroup`, so the caller sees every malformed line
+        instead of just the first (#61). Because loading happens in
+        ``__init__``, callers cannot access partial results when this raises.
         """
         errors: list[ValueError] = []
         with open(path, encoding="utf-8") as f:
@@ -122,11 +130,6 @@ class ETPEquations:
         - ``x = y`` (distinct vars equated directly).
         - ``x = y ◇ z`` (or its mirror ``y ◇ z = x``) where the ``var``
           side has no overlap with the ``op`` side's vars.
-
-        S6 (#63): the two ``var = op`` mirror branches share their logic
-        — orient them as ``(var_side, op_side)`` first, then apply the
-        single condition. Same canonicalisation trick as S1 in
-        :func:`equation_analyzer._detect_determined_operation`.
 
         The definitive test: an equation is collapse iff it's satisfied
         only by magmas of size 1. We check this against the oracle
@@ -177,27 +180,9 @@ class ETPEquations:
         return "balanced"
 
     def is_substitution_instance(self, h_id: int, t_id: int) -> bool:
-        """Check if target can be obtained from hypothesis by variable merging."""
-        h = self.equations[h_id]
-        t = self.equations[t_id]
-
-        h_vars = sorted(h.variables)
-        if len(h_vars) < 2:
-            return False
-
-        # Try all pairwise variable merges
-        for i, v1 in enumerate(h_vars):
-            for v2 in h_vars[i + 1 :]:
-                mapping = {v2: var(v1)}
-                specialized = Equation(
-                    id=0,
-                    text="",
-                    lhs=h.lhs.substitute(mapping),
-                    rhs=h.rhs.substitute(mapping),
-                )
-                if specialized.lhs == t.lhs and specialized.rhs == t.rhs:
-                    return True
-        return False
+        """Can the target be obtained by substituting terms into the hypothesis?"""
+        h, t = self.equations[h_id], self.equations[t_id]
+        return is_instance((h.lhs, h.rhs), (t.lhs, t.rhs))
 
 
 class ETPDataset:

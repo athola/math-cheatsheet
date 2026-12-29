@@ -1,14 +1,12 @@
 """Tests for the ETP equation parser, classifier, and unified query interface."""
 
 import csv
-import pathlib
 import time
 from collections import Counter
 
 import pytest
 
 from etp_equations import Equation, ETPDataset, ETPEquations, op, parse_equation, var
-from implication_oracle import ImplicationOracle
 
 # ---------------------------------------------------------------------------
 # Existing tests (unchanged)
@@ -134,7 +132,7 @@ class TestETPEquations:
 
 
 class TestETPLoaderErrorAggregation:
-    """Feature: collect every parse failure (NEW-I9 / #61).
+    """Feature: collect every parse failure (#61).
 
     Previously the loader aborted on the first malformed line, so a user
     with five typos saw one error and re-ran four times. The loader now
@@ -181,7 +179,7 @@ class TestETPLoaderErrorAggregation:
 
     @pytest.mark.unit
     def test_blank_lines_are_skipped(self, tmp_path):
-        """Coverage: line 98 ``continue`` for blank lines.
+        """Blank lines are ignored but still count towards the equation number.
 
         Two real equations with three blank lines interspersed should
         produce exactly two parsed entries.
@@ -195,8 +193,8 @@ class TestETPLoaderErrorAggregation:
 class TestETPCanonicalVarOpSidesMirror:
     """Coverage: ``term.canonical_var_op_sides`` second branch (rhs is var,
     lhs is op). Exercised via ``is_collapse_structural`` on a ``op = var``
-    shaped equation. Pins the post-S1 (#63) consolidation that moved the
-    helper out of ``etp_equations``.
+    shaped equation. The helper lives in
+    ``term``, not ``etp_equations`` (#63).
     """
 
     @pytest.mark.unit
@@ -211,9 +209,8 @@ class TestETPCanonicalVarOpSidesMirror:
 
 
 class TestETPClassifyTrivialRhs:
-    """Coverage: line 187 ``return 'trivial_rhs'`` — needs an equation
-    where RHS is a bare variable but LHS is not (so trivial_lhs / tautology
-    don't fire first).
+    """``trivial_rhs`` needs an equation where RHS is a bare variable but LHS
+    is not, so that trivial_lhs and tautology don't fire first.
     """
 
     @pytest.mark.unit
@@ -226,17 +223,32 @@ class TestETPClassifyTrivialRhs:
         assert loaded.classify_structural(1) == "trivial_rhs"
 
 
-class TestETPSubstitutionInstanceSingleVar:
-    """Coverage: line 197 ``return False`` when h has only one variable."""
-
+class TestSubstitutionInstance:
     @pytest.mark.unit
-    def test_single_var_hypothesis_cannot_be_substitution_source(self, tmp_path):
-        # H has only {x}; is_substitution_instance must short-circuit
-        # to False since there are no pairs to merge.
+    @pytest.mark.parametrize(
+        ("h", "t", "expected"),
+        [
+            ("x = x ◇ x", "x ◇ y = y", False),
+            ("x = x ◇ x", "y = y ◇ y", True),
+            ("x ◇ y = y ◇ x", "x ◇ x = x ◇ x", True),
+            ("x ◇ y = x ◇ z", "y ◇ y = y ◇ x", True),
+            ("x ◇ y = x", "z = z ◇ (x ◇ y)", True),
+            ("x ◇ y = y ◇ x", "x ◇ y = z ◇ x", False),
+        ],
+    )
+    def test_is_substitution_instance(self, tmp_path, h: str, t: str, expected: bool):
         eq_path = tmp_path / "equations.txt"
-        eq_path.write_text("x = x ◇ x\nx ◇ y = y\n", encoding="utf-8")
-        loaded = ETPEquations(eq_path)
-        assert loaded.is_substitution_instance(1, 2) is False
+        eq_path.write_text(f"{h}\n{t}\n", encoding="utf-8")
+        assert ETPEquations(eq_path).is_substitution_instance(1, 2) is expected
+
+
+class TestEquationIsImmutable:
+    @pytest.mark.unit
+    def test_fields_and_variables_cannot_change(self):
+        eq = parse_equation(1, "x ◇ y = y ◇ x")
+        assert isinstance(eq.variables, frozenset)
+        with pytest.raises(AttributeError):
+            eq.text = "x = x"
 
 
 class TestETPDatasetUnifiedQueries:
@@ -383,11 +395,8 @@ class TestQueryTiming:
     """
 
     @pytest.fixture(scope="class")
-    def oracle(self):
-        csv_path = pathlib.Path("research/data/etp/implications.csv")
-        if not csv_path.exists():
-            pytest.skip("implications.csv not available")
-        return ImplicationOracle(str(csv_path))
+    def oracle(self, etp_dataset):
+        return etp_dataset.oracle
 
     @pytest.mark.unit
     def test_single_query_under_1ms(self, oracle):
@@ -490,14 +499,8 @@ class TestETPDataset:
     """
 
     @pytest.fixture(scope="class")
-    def dataset(self):
-        csv_path = pathlib.Path("research/data/etp/implications.csv")
-        if not csv_path.exists():
-            pytest.skip("implications.csv not available")
-        return ETPDataset(
-            equations_path="research/data/etp/equations.txt",
-            implications_path=str(csv_path),
-        )
+    def dataset(self, etp_dataset):
+        return etp_dataset
 
     @pytest.mark.unit
     def test_has_equations_and_oracle(self, dataset):
@@ -559,11 +562,8 @@ class TestOracleClassificationCompleteness:
     """
 
     @pytest.fixture(scope="class")
-    def oracle(self):
-        csv_path = pathlib.Path("research/data/etp/implications.csv")
-        if not csv_path.exists():
-            pytest.skip("implications.csv not available")
-        return ImplicationOracle(str(csv_path))
+    def oracle(self, etp_dataset):
+        return etp_dataset.oracle
 
     @pytest.mark.unit
     def test_all_categories_present(self, oracle):

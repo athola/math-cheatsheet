@@ -111,7 +111,7 @@ class TestConsolidatedPhases:
 
     @pytest.mark.unit
     def test_all_original_phases_still_work(self, proc: DecisionProcedure):
-        """Ensure original P0-P6 phases all still fire."""
+        """Each early phase claims the pair it was written for."""
         # P0: self-implication
         assert proc.predict(3, 3).phase == "P0-self"
         # P1: tautology target
@@ -120,8 +120,8 @@ class TestConsolidatedPhases:
         assert proc.predict(2, 4).phase == "P2-collapse"
         # P3: tautology hypothesis
         assert proc.predict(1, 3).phase == "P3-taut-hyp"
-        # P4: new variables
-        assert proc.predict(4, 5).phase == "P4-new-vars"
+        # A new variable no longer pre-empts the counterexample that proves it
+        assert proc.predict(4, 5).phase == "P5c-structural(Phase 5)"
 
 
 class TestEnhancedPhases:

@@ -18,7 +18,6 @@ from src.equation_analyzer import (
     ImplicationVerdict,
     NodeType,
     Term,
-    _check_simple_substitutions,
     analyze_implication,
     parse_equation,
     var,
@@ -346,18 +345,18 @@ class TestImplicationAnalysis:
         assert result.verdict == ImplicationVerdict.TRUE
 
     @pytest.mark.unit
-    def test_new_variable_false(self):
+    def test_new_variable_is_refuted_by_a_magma(self):
         """
-        Scenario: New variable in target means FALSE (Phase 2)
+        Scenario: A new variable in the target is not a refutation by itself
         Given H has {x} and T has {x, y}
         When I analyze the implication
-        Then the verdict is FALSE (new variable y unconstrained)
+        Then the verdict is FALSE because a concrete magma separates them
         """
         h = parse_equation("x * (x * x) = x")
         t = parse_equation("x * y = y * x")
         result = analyze_implication(h, t)
         assert result.verdict == ImplicationVerdict.FALSE
-        assert "Phase 2" in result.phase
+        assert result.counterexample is not None
 
     @pytest.mark.unit
     def test_substitution_detection(self):
@@ -419,7 +418,7 @@ class TestImplicationAnalysis:
     @pytest.mark.unit
     def test_collapse_target_false(self):
         """
-        Scenario: Non-collapse H cannot imply collapse T (Phase 1d)
+        Scenario: Idempotence does not collapse the magma
         Given H: x*x = x and T: x = y
         When I analyze the implication
         Then the verdict is FALSE
@@ -560,8 +559,8 @@ class TestPhase4bExhaustiveSearch:
         )
 
 
-class TestPhase7StructuralHeuristic:
-    """Regression for #37 — assert phase unconditionally."""
+class TestLargeTargets:
+    """Verdicts for targets much larger than the hypothesis (#37)."""
 
     @pytest.mark.unit
     def test_extended_collapse_var_not_in_other_side(self):
@@ -570,9 +569,6 @@ class TestPhase7StructuralHeuristic:
         Proof: for any p,q in M, set x=p, y=p, z=q in H → p*p = q.
         Set z=p → p*p = p. So q = p*p = p for all p,q. Therefore |M|=1,
         and every equation holds in the singleton magma.
-
-        Previously this was incorrectly treated as a Phase 7 case because
-        the old _is_collapse only detected "x = y" (two bare variables).
         """
         h = parse_equation("x * y = z")
         t = parse_equation("x * (y * (y * x)) = (x * y) * ((y * x) * x)")
@@ -583,37 +579,21 @@ class TestPhase7StructuralHeuristic:
         )
 
     @pytest.mark.unit
-    def test_depth_heuristic_triggers_phase_7(self):
-        """A pair where the depth gap fires after exhaustive 2-element search finds nothing.
-
-        H: (x*y)*x = x*y  (depth 2, not collapse, no determined op)
-        T: x*(x*(y*(x*y))) = (x*y)*(x*y)  (depth 4)
-        Phase 7 condition: depth(T)=4 > depth(H)+1=3 → FALSE.
-
-        No canonical or 2-element counterexample exists for this pair, so
-        only the depth heuristic can discharge it.
-        """
+    def test_deep_target_without_a_witness_is_unknown(self):
+        """No canonical or 2-element magma separates this pair, and a deep
+        target is not evidence that the implication fails."""
         h = parse_equation("(x * y) * x = x * y")
         t = parse_equation("x * (x * (y * (x * y))) = (x * y) * (x * y)")
         result = analyze_implication(h, t)
-        assert result.verdict == ImplicationVerdict.FALSE
-        assert result.phase == "Phase 7", (
-            f"Expected Phase 7 depth heuristic to fire; got {result.phase}."
-            " Check that neither canonical nor exhaustive search decides this"
-            " pair before Phase 7."
-        )
+        assert (result.verdict, result.phase) == (ImplicationVerdict.UNKNOWN, "Phase 8")
 
 
 class TestCoverageGaps:
-    """Targeted tests for previously-uncovered lines in equation_analyzer.py.
-
-    Each test is named after the exact line it exercises so regressions are
-    immediately traceable.
-    """
+    """Malformed terms, parser failures and rarely reached branches."""
 
     @pytest.mark.unit
     def test_op_node_with_missing_children_rejected_at_construction(self):
-        """NEW-I4 (#58): construction-time validation in Term.__post_init__
+        """Validation in Term.__post_init__ (#58)
         catches malformed OP nodes at the construction site rather than at
         every traversal that runs _lr().
         """
@@ -626,8 +606,8 @@ class TestCoverageGaps:
 
     @pytest.mark.unit
     def test_var_node_invariants_enforced_at_construction(self):
-        """NEW-I4 (#58): VAR nodes must be leaves with non-empty,
-        non-whitespace names (whitespace tightened in PR #66 follow-up)."""
+        """VAR nodes must be leaves with non-empty,
+        non-whitespace names."""
         with pytest.raises(ValueError, match="VAR node must have a non-empty"):
             Term(NodeType.VAR)
         with pytest.raises(ValueError, match="VAR node must have a non-empty"):
@@ -636,8 +616,19 @@ class TestCoverageGaps:
             Term(NodeType.VAR, name="x", left=var("y"))
 
     @pytest.mark.unit
+    def test_op_node_rejects_a_name(self):
+        """A name on an OP node would make equal-looking terms unequal."""
+        with pytest.raises(ValueError, match="OP node must not have a name"):
+            Term(NodeType.OP, name="f", left=var("x"), right=var("y"))
+
+    @pytest.mark.unit
+    def test_unknown_node_type_rejected(self):
+        with pytest.raises(ValueError, match="Unknown node type"):
+            Term(None, left=var("x"), right=var("y"))  # type: ignore[arg-type]
+
+    @pytest.mark.unit
     def test_parse_expr_raises_on_empty_rhs(self):
-        """Line 124: _parse_expr raises 'Unexpected end of expression'.
+        """_parse_expr raises 'Unexpected end of expression'.
 
         Input 'x = ' has an empty RHS token list; _parse_expr is called
         with pos=0 >= len(tokens)=0 and raises immediately.
@@ -647,7 +638,7 @@ class TestCoverageGaps:
 
     @pytest.mark.unit
     def test_parse_primary_raises_after_trailing_operator(self):
-        """Line 135: _parse_primary raises when tokens exhausted after '*'.
+        """_parse_primary raises when tokens exhausted after '*'.
 
         Input 'x = x *' has RHS tokens ['x', '*']; after parsing 'x',
         the loop sees '*' and calls _parse_primary at pos=2 >= len=2.
@@ -657,7 +648,7 @@ class TestCoverageGaps:
 
     @pytest.mark.unit
     def test_tautology_hypothesis_implies_nothing(self):
-        """Line 266: Phase 1e — tautology H implies only tautology T.
+        """Phase 1e — tautology H implies only tautology T.
 
         H: x*y = x*y is universally true and constrains the operation
         not at all.  Any non-tautological T can be falsified, so the
@@ -671,59 +662,34 @@ class TestCoverageGaps:
 
     @pytest.mark.unit
     def test_phase8_inconclusive_fallthrough(self):
-        """Line 327: Phase 8 UNKNOWN fallthrough for an undecided pair.
+        """Phase 8 UNKNOWN fallthrough for an undecided pair.
 
         H: x*(y*z) = (x*z)*y  is non-collapse, non-tautology.
         T: x*(y*z) = (x*y)*z  is associativity.
-        No 2-element counterexample exists for H (every 2-element table
-        satisfies H vacuously for this pairing), and Phase 3–6 find no
+        No 2-element counterexample exists, and Phases 3 to 6 find no
         positive derivation, so the decision procedure reaches Phase 8.
         """
         h = parse_equation("x * (y * z) = (x * z) * y")
         t = parse_equation("x * (y * z) = (x * y) * z")
         result = analyze_implication(h, t)
+        assert result.verdict == ImplicationVerdict.UNKNOWN
         assert result.phase == "Phase 8", (
             f"Expected Phase 8 inconclusive fallthrough; got {result.phase}."
         )
 
     @pytest.mark.unit
-    def test_substitution_single_var_hypothesis_returns_none(self):
-        """Line 358: _check_simple_substitutions returns None for 1-variable H.
-
-        A single-variable hypothesis has no pair of variables to merge,
-        so the function exits immediately with None.
-        """
-        h = parse_equation("x * x = x")
-        t = parse_equation("x * x = x")
-        result = _check_simple_substitutions(h, t)
-        assert result is None, (
-            f"Single-var H should return None from substitution check; got {result}."
-        )
-
-    @pytest.mark.unit
-    def test_two_step_substitution_chain(self):
-        """Line 382: Phase 3 two-step chaining derives T from H.
-
-        H: x*(y*z) = (x*y)*z (associativity, 3 vars).
-        T: x*(x*x) = (x*x)*x requires y:=x then z:=x — no single-step
-        substitution produces T, so the second-step loop at line 382 fires.
-        """
+    def test_several_variables_merged_at_once(self):
+        """x*(x*x) = (x*x)*x is associativity with y and z both set to x."""
         h = parse_equation("x * (y * z) = (x * y) * z")
         t = parse_equation("x * (x * x) = (x * x) * x")
         result = analyze_implication(h, t)
-        assert result.verdict == ImplicationVerdict.TRUE
-        assert result.phase == "Phase 3", (
-            f"Two-step y:=x,z:=x chain should fire Phase 3; got {result.phase}."
-        )
-        assert "then" in result.reason, (
-            f"Reason should mention two-step chain; got: {result.reason!r}."
-        )
+        assert (result.verdict, result.phase) == (ImplicationVerdict.TRUE, "Phase 3")
 
 
 class TestFrozenAnalysisRecords:
-    """NEW-I3 (#58): AnalysisResult and CounterexampleMagma are frozen so
+    """AnalysisResult and CounterexampleMagma are frozen so
     a returned verdict / canonical magma cannot be mutated by downstream
-    consumers (error analysers, reporters, caches).
+    consumers (error analysers, reporters, caches) (#58).
     """
 
     @pytest.mark.unit

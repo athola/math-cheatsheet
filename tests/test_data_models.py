@@ -135,9 +135,9 @@ class TestMagma:
         assert rebuilt.size == xor_magma.size
 
     def test_to_tla(self, xor_magma):
-        tla = xor_magma.to_tla()
-        assert "<<0, 0>> |-> 0" in tla
-        assert "<<0, 1>> |-> 1" in tla
+        assert xor_magma.to_tla() == (
+            "(<<0, 0>> :> 0 @@ <<0, 1>> :> 1 @@ <<1, 0>> :> 1 @@ <<1, 1>> :> 0)"
+        )
 
     def test_elements_is_computed_from_size(self):
         """Regression #39: elements is derived from size, not a stored field."""
@@ -199,6 +199,14 @@ class TestMagmaValidation:
         with pytest.raises(ValueError, match="Missing operation entries"):
             Magma.from_dict_operation([0, 1], {(0, 0): 0, (1, 1): 0})
 
+    def test_from_dict_operation_extra_entries_rejected(self):
+        with pytest.raises(ValueError, match="Unexpected operation entries"):
+            Magma.from_dict_operation([0], {(0, 0): 0, (5, 5): 0})
+
+    def test_non_integer_entries_rejected(self):
+        with pytest.raises(ValueError, match="must be an int"):
+            Magma(size=2, operation=[[0, 1.0], [1, 0]])
+
     def test_valid_magma_constructs_without_error(self):
         """Sanity: known-good inputs still work after the validation guards."""
         m = Magma(size=2, operation=[[0, 1], [1, 0]])
@@ -206,8 +214,8 @@ class TestMagmaValidation:
 
 
 class TestMagmaImmutability:
-    """S8 (#55): Magma is frozen and the operation table is tuple-of-tuples,
-    so a constructed magma cannot have its Cayley table mutated afterwards.
+    """Magma is frozen and the operation table is tuple-of-tuples, so a
+    constructed magma cannot have its Cayley table mutated afterwards (#55).
     """
 
     def test_magma_field_assignment_rejected(self):
@@ -236,9 +244,7 @@ class TestMagmaImmutability:
 
 
 class TestFromDictOperationCarrierOptional:
-    """S9 (#55): carrier=None infers size from op_dict, removing the
-    redundant parameter for new callers while keeping backward compat.
-    """
+    """carrier=None infers size from op_dict (#55)."""
 
     def test_carrier_none_infers_size(self):
         op_dict = {(0, 0): 0, (0, 1): 1, (1, 0): 1, (1, 1): 0}

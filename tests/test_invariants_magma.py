@@ -217,16 +217,15 @@ class TestTLAConversion:
         """TLA+ output contains n² entries for size-n magma."""
         tla = m.to_tla()
         expected_entries = m.size * m.size
-        # Count "|->" occurrences (one per entry)
-        actual_entries = tla.count("|->")
+        actual_entries = tla.count(":>")
         assert actual_entries == expected_entries
 
     @given(m=magmas(max_size=3))
     def test_tla_starts_and_ends_correctly(self, m: Magma):
-        """TLA+ format: [<<a,b>> |-> c, ...]."""
+        """TLA+ format: (<<a, b>> :> c @@ ...)."""
         tla = m.to_tla()
-        assert tla.startswith("[")
-        assert tla.endswith("]")
+        assert tla.startswith("(<<0, 0>> :> ")
+        assert tla.endswith(")")
 
 
 # ── Feature: Cayley table display ───────────────────────────────

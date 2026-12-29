@@ -18,13 +18,13 @@ Encoding
 
 Validation
 ----------
-At construction time the oracle enforces four integrity checks and raises
-``ValueError`` (or ``FileNotFoundError``) with remediation hints if any fail:
+At construction time the oracle enforces these integrity checks and raises
+``ValueError`` (or ``FileNotFoundError``) if any fail:
 
-1. The file must exist (hint: ``make download-etp``).
+1. The file must exist (hint: ``make download-etp``) and must not be empty.
 2. Every row must have the same number of columns (no ragged rows).
 3. The matrix must be square.
-4. All entries must be in the encoding set above.
+4. All entries must be integers in the encoding set above.
 
 Usage
 -----
@@ -46,23 +46,26 @@ from typing import Final, NamedTuple
 
 import numpy as np
 
-# Single source of truth for the matrix encoding (S4 / regression #53).
-# decode_truth() and the _VALID_VALUES validator both derive from this
-# mapping so that the encoding cannot drift between the two sites.
-_ENCODING: Final[Mapping[int, bool | None]] = MappingProxyType(
-    {3: True, 4: True, -3: False, -4: False}
+_PROVEN_TRUE: Final = 3
+_CONJECTURED_TRUE: Final = 4
+_PROVEN_FALSE: Final = -3
+_CONJECTURED_FALSE: Final = -4
+
+# Single source of truth for what each matrix code means (#53). The validator,
+# decode_truth() and the TRUE counts all derive from it.
+_ENCODING: Final[Mapping[int, bool]] = MappingProxyType(
+    {
+        _PROVEN_TRUE: True,
+        _CONJECTURED_TRUE: True,
+        _PROVEN_FALSE: False,
+        _CONJECTURED_FALSE: False,
+    }
 )
+_TRUE_CODES: Final = tuple(code for code, truth in _ENCODING.items() if truth)
 
 
 class _EquivData(NamedTuple):
-    """Equivalence-class views over the implication matrix (S5 / #53).
-
-    Replaces a bare ``tuple[dict, dict]`` whose positional indexing was
-    bug-prone — a transposed ``self._equiv_data[1].get(eq_id)`` would
-    return a frozenset where an int was expected. NamedTuple access via
-    ``.eq_to_class`` / ``.classes_by_id`` self-documents and prevents
-    transposition mistakes.
-    """
+    """Equivalence-class views over the implication matrix."""
 
     eq_to_class: dict[int, int]
     classes_by_id: dict[int, frozenset[int]]
@@ -99,8 +102,13 @@ class ImplicationOracle:
         if not sidecar.exists():
             return None
         raw = sidecar.read_text(encoding="utf-8").strip()
+        if not raw:
+            raise ValueError(
+                f"Checksum file {sidecar} is empty. Delete it, or run"
+                " `make download-etp` to write a new one."
+            )
         # Common sha256sum format: "<hex>  <filename>". Take just the hex.
-        return raw.split()[0] if raw else None
+        return raw.split()[0]
 
     def _verify_digest(self) -> None:
         """Raise if the file digest does not match the expected one."""
@@ -118,9 +126,6 @@ class ImplicationOracle:
                 " Run `make download-etp` to refetch a clean copy."
             )
 
-    # Final marker (S4 / #53): static analysers now flag any reassignment.
-    # Derived from the single-source-of-truth ``_ENCODING`` so the validator
-    # and ``decode_truth`` cannot drift apart.
     _VALID_VALUES: Final[tuple[int, ...]] = tuple(sorted(_ENCODING))
 
     def _load(self):
@@ -142,7 +147,12 @@ class ImplicationOracle:
         with open(self.csv_path, encoding="utf-8") as f:
             reader = csv.reader(f)
             for line_no, row in enumerate(reader, start=1):
-                parsed = [int(x) for x in row]
+                try:
+                    parsed = [int(x) for x in row]
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Non-integer entry in {self.csv_path}, row {line_no}: {exc}"
+                    ) from exc
                 if row_len is None:
                     row_len = len(parsed)
                 elif len(parsed) != row_len:
@@ -150,7 +160,21 @@ class ImplicationOracle:
                         f"Ragged matrix in {self.csv_path}: row {line_no} has"
                         f" {len(parsed)} columns, expected {row_len}."
                     )
+                invalid = set(parsed) - _ENCODING.keys()
+                if invalid:
+                    col = next(i for i, value in enumerate(parsed) if value in invalid)
+                    raise ValueError(
+                        f"Implication matrix {self.csv_path} has an invalid encoding:"
+                        f" value {parsed[col]} at row {line_no}, column {col + 1};"
+                        f" expected one of {self._VALID_VALUES}."
+                    )
                 rows.append(parsed)
+
+        if not rows:
+            raise ValueError(
+                f"Implication matrix {self.csv_path} is empty."
+                " Run `make download-etp` to refetch it."
+            )
 
         self._matrix = np.array(rows, dtype=np.int8)
         n_rows, n_cols = self._matrix.shape
@@ -160,17 +184,6 @@ class ImplicationOracle:
                 f" from {self.csv_path}. A truncated or mismatched file is the"
                 " most likely cause — try `make download-etp` to refetch."
             )
-        invalid_mask = ~np.isin(self._matrix, self._VALID_VALUES)
-        if invalid_mask.any():
-            bad_count = int(invalid_mask.sum())
-            sample_idx = tuple(int(v) for v in np.argwhere(invalid_mask)[0])
-            sample_val = int(self._matrix[sample_idx])
-            raise ValueError(
-                f"Implication matrix has {bad_count} entr{'y' if bad_count == 1 else 'ies'}"
-                f" with invalid encoding (first: value {sample_val} at {sample_idx});"
-                f" expected one of {self._VALID_VALUES}."
-            )
-
         # Matrix is 4694x4694. Row i = Col i = Equation (i+1).
         # Verified: diagonal is all TRUE (self-implication),
         # row 0 implies only 1 (tautology x=x), row 1 implies all (collapse x=y).
@@ -181,22 +194,19 @@ class ImplicationOracle:
 
     @functools.cached_property
     def _equiv_data(self) -> _EquivData:
-        """Build equivalence class maps lazily (O(n²) row hashing, deferred until first use).
+        """Build equivalence class maps on first use.
 
-        Class members are stored as ``frozenset`` rather than ``set`` so that
-        callers receiving them via :pyattr:`equivalence_classes` cannot
-        corrupt the cache via ``.discard``/``.add`` (regression #52/M4).
-
-        Returns a :class:`_EquivData` named tuple so call sites use named
-        access (``.eq_to_class`` / ``.classes_by_id``) instead of positional
-        indexing (S5 / #53).
+        Two equations are equivalent when their rows agree on what is TRUE.
+        Whether an entry is proven or conjectured does not matter: comparing
+        raw codes would split one class into several.
         """
+        truth = np.isin(self._matrix, _TRUE_CODES)
         eq_to_equiv: dict[int, int] = {}
         equiv_classes_mut: dict[int, set[int]] = {}
         row_hash_to_class: dict[bytes, int] = {}
         class_id = 0
         for i, eq_id in enumerate(self._eq_ids):
-            row_bytes = self._matrix[i].tobytes()
+            row_bytes = truth[i].tobytes()
             if row_bytes not in row_hash_to_class:
                 row_hash_to_class[row_bytes] = class_id
                 class_id += 1
@@ -218,7 +228,7 @@ class ImplicationOracle:
 
         The mapping itself is a :class:`types.MappingProxyType` view so callers
         cannot insert/replace classes; the values are :class:`frozenset` so
-        callers cannot mutate class membership (regression #52/M4).
+        callers cannot mutate class membership (#52).
         """
         return MappingProxyType(self._equiv_data.classes_by_id)
 
@@ -250,13 +260,9 @@ class ImplicationOracle:
 
         Returns ``True`` for proven or conjectured TRUE (3, 4),
         ``False`` for proven or conjectured FALSE (-3, -4),
-        and ``None`` for any other value (no prior art). Centralising this
-        decoding removes the duplicated ``if val in (3, 4) ...`` ladder that
-        lived in five call sites (regression #43/I1). The mapping itself
-        lives in module-level ``_ENCODING`` so that the ``_VALID_VALUES``
-        validator and this decoder cannot drift apart (S4 / regression #53).
+        and ``None`` for any other value.
         """
-        return _ENCODING.get(int(val))
+        return _ENCODING.get(val)  # type: ignore[arg-type]  # NumPy integers hash like ints
 
     def query_raw(self, hypothesis_id: int, target_id: int) -> int:
         """Return raw matrix value (3, -3, 4, -4).
@@ -288,7 +294,7 @@ class ImplicationOracle:
                 f"row_true_count: equation {eq_id} not in range"
                 f" [{min(self._eq_ids)}, {max(self._eq_ids)}]."
             )
-        return int(np.count_nonzero((self._matrix[row] == 3) | (self._matrix[row] == 4)))
+        return int(np.isin(self._matrix[row], _TRUE_CODES).sum())
 
     def col_true_count(self, eq_id: int) -> int:
         """How many equations imply eq_id?
@@ -302,7 +308,7 @@ class ImplicationOracle:
                 f"col_true_count: equation {eq_id} not in range"
                 f" [{min(self._col_eq_ids)}, {max(self._col_eq_ids)}]."
             )
-        return int(np.count_nonzero((self._matrix[:, col] == 3) | (self._matrix[:, col] == 4)))
+        return int(np.isin(self._matrix[:, col], _TRUE_CODES).sum())
 
     def is_collapse(self, eq_id: int) -> bool:
         """Does this equation imply ALL others (force |M|=1)?"""
@@ -370,10 +376,10 @@ class ImplicationOracle:
         m = self._matrix
         return {
             "shape": m.shape,
-            "proven_true": int(np.sum(m == 3)),
-            "proven_false": int(np.sum(m == -3)),
-            "conj_true": int(np.sum(m == 4)),
-            "conj_false": int(np.sum(m == -4)),
+            "proven_true": int(np.sum(m == _PROVEN_TRUE)),
+            "proven_false": int(np.sum(m == _PROVEN_FALSE)),
+            "conj_true": int(np.sum(m == _CONJECTURED_TRUE)),
+            "conj_false": int(np.sum(m == _CONJECTURED_FALSE)),
             "equation_ids": (min(self._col_eq_ids), max(self._col_eq_ids)),
         }
 

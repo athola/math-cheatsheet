@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 
+from equation_parser_utils import is_variable_name
 from equation_parser_utils import tokenize_equation as _tokenize
 
 
@@ -36,16 +37,12 @@ class Term:
     (e.g. constants for Phase 6 rewrite analysis) can be added without
     a boolean explosion.
 
-    Field invariants (validated in ``__post_init__`` per NEW-I4 / #58):
+    Field invariants, checked at construction so a malformed term fails where
+    it is built rather than in some later traversal:
 
-    - VAR nodes must have a non-empty ``name`` and no children. A
-      ``Term(NodeType.VAR, name="", left=op(x,y))`` previously constructed
-      successfully and only raised at access time inside ``_lr()``.
-    - OP nodes must have both ``left`` and ``right`` children.
-
-    Validating at construction surfaces the malformed-term bug at the
-    construction site (where the caller can see the bug) instead of at
-    a downstream traversal that pays the runtime check on every access.
+    - VAR nodes have a non-blank ``name`` and no children.
+    - OP nodes have both children and no ``name``. A stray name would take
+      part in equality, so two terms could print alike yet compare unequal.
     """
 
     node_type: NodeType
@@ -54,17 +51,18 @@ class Term:
     right: Term | None = None
 
     def __post_init__(self) -> None:
-        if self.node_type == NodeType.VAR:
-            # Strip-then-check rejects whitespace-only names too — a
-            # tokenizer that ever emits " " or "\t" must not silently
-            # produce an ambiguous-looking variable here.
-            if not self.name or not self.name.strip():
+        if self.node_type is NodeType.VAR:
+            if not self.name.strip():
                 raise ValueError("VAR node must have a non-empty, non-whitespace name")
             if self.left is not None or self.right is not None:
                 raise ValueError("VAR node must not have children")
-        else:  # OP
+        elif self.node_type is NodeType.OP:
             if self.left is None or self.right is None:
                 raise ValueError("OP node must have both left and right children")
+            if self.name:
+                raise ValueError(f"OP node must not have a name, got {self.name!r}")
+        else:
+            raise ValueError(f"Unknown node type: {self.node_type!r}")
 
     @property
     def is_var(self) -> bool:
@@ -133,16 +131,48 @@ def canonical_var_op_sides(lhs: Term, rhs: Term) -> tuple[Term | None, Term | No
     binary VAR/OP ADT means ``not is_var`` is equivalent to ``is_op``, so
     the second slot is always an OP node when the result is non-None and
     callers can safely invoke ``op_side._lr()``.
-
-    S1 (#63 follow-up): consolidates a helper that previously lived in
-    both ``equation_analyzer`` and ``etp_equations`` so the var/op
-    canonicalisation logic has one source of truth.
     """
     if lhs.is_var and not rhs.is_var:
         return lhs, rhs
     if rhs.is_var and not lhs.is_var:
         return rhs, lhs
     return None, None
+
+
+def match_pattern(pattern: Term, target: Term, bindings: dict[str, Term]) -> bool:
+    """Is ``target`` an instance of ``pattern``, consistently with ``bindings``?
+
+    Every occurrence of a pattern variable must bind to the same sub-term, so
+    ``x * x`` matches ``a * a`` but not ``a * b``. ``bindings`` is extended on
+    success and left as it was on failure, so one dict can be shared across
+    several matches.
+    """
+    if pattern.is_var:
+        if pattern.name not in bindings:
+            bindings[pattern.name] = target
+            return True
+        return bindings[pattern.name] == target
+    if target.is_var:
+        return False
+    snapshot = bindings.copy()
+    if all(match_pattern(p, t, bindings) for p, t in zip(pattern._lr(), target._lr())):
+        return True
+    bindings.clear()
+    bindings.update(snapshot)
+    return False
+
+
+def is_instance(h: tuple[Term, Term], t: tuple[Term, Term]) -> bool:
+    """Is the law ``t`` a substitution instance of the law ``h``?
+
+    ``h`` is tried both ways round because ``a = b`` and ``b = a`` are the same
+    law. A substitution instance of a law always follows from it.
+    """
+    for h_lhs, h_rhs in (h, h[::-1]):
+        bindings: dict[str, Term] = {}
+        if match_pattern(h_lhs, t[0], bindings) and match_pattern(h_rhs, t[1], bindings):
+            return True
+    return False
 
 
 # --- Parsing ---
@@ -168,7 +198,7 @@ def _parse_primary(tokens: list[str], pos: int) -> tuple[Term, int]:
         if pos >= len(tokens) or tokens[pos] != ")":
             raise ValueError(f"Expected ')' at position {pos}")
         return expr, pos + 1
-    if tokens[pos].isalpha() and tokens[pos] != "*":
+    if is_variable_name(tokens[pos]):
         return var(tokens[pos]), pos + 1
     raise ValueError(f"Unexpected token '{tokens[pos]}' at position {pos}")
 
@@ -189,7 +219,6 @@ def parse_equation_terms(text: str) -> tuple[Term, Term]:
     Callers wrap the returned pair in whatever ``Equation`` class fits
     their domain (frozen identity, id/text/metadata, property catalog).
     """
-    text = text.strip().replace("◇", "*").replace("⋄", "*")
     parts = text.split("=", 1)
     if len(parts) != 2:
         raise ValueError(f"No '=' found in equation: {text}")
@@ -210,6 +239,8 @@ __all__ = [
     "var",
     "op",
     "canonical_var_op_sides",
+    "match_pattern",
+    "is_instance",
     "parse_term",
     "parse_equation_terms",
 ]
