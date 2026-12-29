@@ -5,7 +5,6 @@ Cheatsheet Validation Experiments
 Validates the formal-grounded cheatsheet against:
 1. Sample implications from the STEP dataset
 2. Known true/false implications from Lean/TLA+ verification
-3. Red flag pattern detection accuracy
 """
 
 import re
@@ -48,14 +47,6 @@ class ValidationReport:
 
 class CheatsheetValidator:
     """Validates the formal-grounded cheatsheet."""
-
-    # Red flag patterns from cheatsheet v1
-    RED_FLAGS = {
-        "non_commutative": {"commutativity"},
-        "non_associative": {"associativity"},
-        "no_identity": {"identity", "left_identity", "right_identity"},
-        "mixed_operation_orders": {"structural_properties"},
-    }
 
     # Known false implications (from TLA+ counterexample analysis)
     KNOWN_FALSE = {
@@ -114,22 +105,6 @@ class CheatsheetValidator:
 
         return properties
 
-    def _check_red_flags(self, e1_props: set[str], e2_props: set[str]) -> tuple[bool, list[str]]:
-        """
-        Check for red flags that suggest implication is false.
-
-        Returns (has_red_flag, list_of_flags).
-        """
-        flags = []
-
-        for flag, triggers in self.RED_FLAGS.items():
-            # Check if e1 has properties that contradict e2
-            for prop in e2_props:
-                if flag in prop and any(t in e1_props for t in triggers):
-                    flags.append(f"{flag}: e1 has {triggers} but e2 wants {prop}")
-
-        return len(flags) > 0, flags
-
     def _predict_implication(self, e1: str, e2: str) -> tuple[bool, float, str]:
         """
         Predict whether E1 implies E2 using cheatsheet heuristics.
@@ -147,11 +122,6 @@ class CheatsheetValidator:
 
         if key in self.KNOWN_TRUE:
             return True, 1.0, f"Known true implication: {key}"
-
-        # Check red flags
-        has_flags, flags = self._check_red_flags(e1_props, e2_props)
-        if has_flags:
-            return False, 0.85, f"Red flag detected: {flags[0]}"
 
         # Check structural similarity
         if self._are_structurally_similar(e1, e2):
@@ -291,7 +261,7 @@ def main():
     print("=" * 60)
 
     if report.accuracy < 0.7:
-        print("- ⚠️  Accuracy below 70%: Review red flag patterns")
+        print("- ⚠️  Accuracy below 70%: Review the known implications")
         print("- Add more worked examples for failed cases")
 
     if len(low_conf) > len(sample) * 0.3:

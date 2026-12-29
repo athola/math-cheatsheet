@@ -15,7 +15,10 @@ try:
 except ImportError:
     HAS_RUST = False
 
-pytestmark = pytest.mark.skipif(not HAS_RUST, reason="magma_core Rust extension not built")
+pytestmark = [
+    pytest.mark.cross_language,
+    pytest.mark.skipif(not HAS_RUST, reason="magma_core Rust extension not built"),
+]
 
 # Properties that Rust's property_checker function accepts
 RUST_PROPERTIES = {"associative", "commutative", "has_identity", "idempotent"}

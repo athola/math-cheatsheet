@@ -33,16 +33,15 @@ The counterexample generation system helps identify "red flag" patterns for the 
 
 ### Running with TLC
 
-```bash
-java -cp tla2tools.jar tlc2.TLC CounterexampleExplorer
-```
+This module is a sketch and does not parse, so TLC cannot run it (see its header).
+The spec that TLC checks is `../MagmaSpecifications/Size2Check.tla`.
 
 ## Python Module: counterexample_db.py
 
 ### Key Classes
 
-- `Magma`: Finite magma with carrier and operation
-- `Counterexample`: Counterexample to an implication
+- `Magma`: Finite magma with size and operation table (from `data_models`)
+- `Counterexample`: Counterexample to an implication (from `data_models`)
 - `CounterexampleDatabase`: Store and query counterexamples
 
 ### Usage
@@ -56,25 +55,23 @@ db = CounterexampleDatabase()
 # Add counterexample
 from counterexample_db import Counterexample, Magma
 
-magma = Magma(
-    carrier=[0, 1],
-    operation={(0, 0): 0, (0, 1): 1, (1, 0): 1, (1, 1): 0}
-)
+magma = Magma(size=2, operation=[[1, 1], [1, 0]])
 
+# Ids are equation numbers in equations.txt: 43 is x*y = y*x, 4512 is associativity
 counterexample = Counterexample(
-    equation_e1="associativity",
-    equation_e2="commutativity",
+    premise_id=43,
+    conclusion_id=4512,
     magma=magma,
-    red_flags={"non_commutative"}
+    red_flags={"non_associative"}
 )
 
 db.add(counterexample)
 db.save()
 
 # Query counterexamples
-examples = db.get_counterexamples("associativity", "commutativity")
-status = db.get_implication_status("associativity", "commutativity")
-entry = db.generate_cheatsheet_entry("associativity", "commutativity")
+examples = db.get_counterexamples(43, 4512)
+status = db.get_implication_status(43, 4512)
+entry = db.generate_cheatsheet_entry(43, 4512)
 ```
 
 ### CLI Commands
@@ -84,10 +81,10 @@ entry = db.generate_cheatsheet_entry("associativity", "commutativity")
 python counterexample_db.py stats
 
 # Search for counterexamples
-python counterexample_db.py search associativity commutativity
+python counterexample_db.py search 43 4512
 
 # Generate cheatsheet entry
-python counterexample_db.py report associativity commutativity
+python counterexample_db.py report 43 4512
 ```
 
 ## Red Flag Patterns
@@ -108,8 +105,8 @@ Pre-configured tests for common implications:
 - `TestAssocImpliesCommut`: Does associativity imply commutativity? **NO**
 - `TestCommutImpliesAssoc`: Does commutativity imply associativity? **NO**
 - `TestIdempImpliesCommut`: Does idempotence imply commutativity? **NO**
-- `TestMedialImpliesAssoc`: Does medial imply associativity? **YES**
-- `TestLeftAbsorbImpliesIdem`: Does left absorption imply idempotence? **YES**
+- `TestMedialImpliesAssoc`: Does medial imply associativity? **NO** (`x*y = 1-y` on {0,1})
+- `TestLeftAbsorbImpliesIdem`: Does left absorption imply idempotence? **NO** (`x*y = 0` on {0,1})
 
 ## Cheatsheet Integration
 
@@ -118,7 +115,7 @@ Pre-configured tests for common implications:
 ```json
 {
   "implication": "E1 => E2",
-  "status": "very_likely_false | likely_false | sometimes_false | always_true",
+  "status": "very_likely_false | likely_false | sometimes_false | no_counterexample_recorded",
   "counterexample_count": 42,
   "red_flags": ["non_associative", "no_identity"],
   "recommendation": "Very unlikely to be true. Red flags: non_associative, no_identity"
@@ -127,7 +124,7 @@ Pre-configured tests for common implications:
 
 ### Status Meanings
 
-- `always_true`: No counterexamples found (small search space)
+- `no_counterexample_recorded`: Nothing is stored for this pair. This is not evidence that the implication holds
 - `sometimes_false`: Few counterexamples (might be edge cases)
 - `likely_false`: Many counterexamples (probably false in general)
 - `very_likely_false`: Very many counterexamples (almost certainly false)

@@ -1,7 +1,15 @@
 ----------------------------- MODULE TEST_MODEL -----------------------------
 (*
+  STATUS: ILLUSTRATIVE PSEUDO-SPEC -- NOT MACHINE-CHECKED.
+  This module does NOT parse under SANY/TLC: the CASE expressions use
+  `CASE p THEN e` instead of `CASE p -> e`, and it also asserts results
+  with THEOREM, which TLC does not check (THEOREMs require a proof system
+  such as TLAPS, not the model checker). It is retained only to sketch
+  intended test cases. The executable, TLC-verified spec is
+  Size2Check.tla. Do not cite this file as evidence that any result was
+  model-checked.
+
   Test module for verifying Magma specifications work correctly.
-  This can be run with TLC to validate the setup.
 *)
 
 EXTENDS Magma, MagmaModel, EquationChecking
@@ -48,14 +56,10 @@ THEOREM KleinFourIsAssociative ==
         op[op[a, b], c] = op[a, op[b, c]]
 
 \* Test 4: Non-associative magma actually fails associativity
+\* Subtraction mod 3: (0-0)-1 = 2 but 0-(0-1) = 1.
 THEOREM NonAssociativeExample ==
     LET S == {0, 1, 2}
-        op == [x \in S, y \in S |->
-            CASE y = 0 THEN 0
-            [] x = 0 THEN 0
-            [] x = y THEN x
-            [] OTHER THEN 3 - x - y
-        ]
+        op == [x \in S, y \in S |-> (x + 2 * y) % 3]
     IN \E a, b, c \in S :
         op[op[a, b], c] # op[a, op[b, c]]
 

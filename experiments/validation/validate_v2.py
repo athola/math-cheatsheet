@@ -111,7 +111,7 @@ class V2Validator:
 
     def _is_commutativity_pattern(self, eq: str) -> bool:
         """Check if equation involves commutativity."""
-        return "commut" in eq.lower() or ("x*y = y*x" in eq.replace(" ", ""))
+        return "commut" in eq.lower() or "x*y=y*x" in eq.replace(" ", "")
 
     def _same_structure(self, e1: str, e2: str) -> bool:
         """Check if equations have same structure (allowing variable rename)."""

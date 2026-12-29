@@ -7,6 +7,7 @@ Provides queries for cheatsheet generation.
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -46,6 +47,13 @@ class CounterexampleDatabase:
         self._index.setdefault(key, []).append(idx)
 
     def load(self) -> None:
+        """Replace the in-memory records with those in ``db_path``.
+
+        Raises ValueError if any record is unreadable. A partly loaded
+        database would report refuted implications as unrefuted, and the
+        next save() would overwrite the file with only what was read.
+        """
+        loaded: List[Counterexample] = []
         try:
             with open(self.db_path, 'r') as f:
                 data = json.load(f)
@@ -60,21 +68,31 @@ class CounterexampleDatabase:
                     carrier=magma_data["carrier"],
                     op_dict=op_dict
                 )
-                self.counterexamples.append(Counterexample(
+                loaded.append(Counterexample(
                     premise_id=item.get("premise_id", -1),
                     conclusion_id=item.get("conclusion_id", -1),
                     magma=magma,
-                    red_flags=set(item.get("red_flags", []))
+                    red_flags=set(item.get("red_flags", [])),
+                    assignment=item.get("assignment", {}),
                 ))
-        except (json.JSONDecodeError, KeyError, IOError) as e:
-            print(f"Warning: Could not load database: {e}")
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise ValueError(
+                f"Could not load {self.db_path}: record {len(loaded)}: {type(e).__name__}: {e}"
+            ) from e
 
+        self.counterexamples = loaded
         self._rebuild_index()
 
     def save(self) -> None:
+        """Write all records, leaving the old file intact if writing fails."""
         data = [c.to_dict() for c in self.counterexamples]
-        with open(self.db_path, 'w') as f:
-            json.dump(data, f, indent=2)
+        tmp_path = self.db_path.with_name(self.db_path.name + ".tmp")
+        try:
+            with open(tmp_path, 'w') as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp_path, self.db_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     def get_counterexamples(
         self, premise_id: int, conclusion_id: int
@@ -116,7 +134,7 @@ class CounterexampleDatabase:
         count = len(self.get_counterexamples(premise_id, conclusion_id))
 
         if count == 0:
-            return "always_true"
+            return "no_counterexample_recorded"
         elif count > 100:
             return "very_likely_false"
         elif count > 10:
@@ -140,8 +158,11 @@ class CounterexampleDatabase:
         }
 
     def _get_recommendation(self, status: str, red_flags: Set[str]) -> str:
-        if status == "always_true":
-            return "This implication appears to hold. Consider including in cheatsheet."
+        if status == "no_counterexample_recorded":
+            return (
+                "No counterexample is recorded. That is not evidence that the"
+                " implication holds: search small magmas or prove it."
+            )
         elif status == "very_likely_false":
             return f"Very unlikely to be true. Red flags: {', '.join(red_flags)}"
         elif status == "likely_false":

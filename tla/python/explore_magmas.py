@@ -14,9 +14,9 @@ import logging
 from pathlib import Path
 
 # Requires PYTHONPATH=src:tla/python (set by Makefile)
-from tla_bridge import generate_all_magmas, to_python_magma
+from tla_bridge import MAX_EXHAUSTIVE_SIZE, generate_all_magmas, to_python_magma
 
-from data_models import Counterexample
+from data_models import Counterexample, Magma
 
 _logger = logging.getLogger(__name__)
 
@@ -25,6 +25,15 @@ try:
 except ImportError:
     _rust = None
     _logger.warning("magma_core Rust extension not available; falling back to pure Python")
+
+
+def _has_inverses(magma: Magma) -> bool:
+    """True when some identity exists and every element has a two-sided inverse."""
+    e = magma.has_identity()
+    return e is not None and all(
+        any(magma.op(a, b) == e and magma.op(b, a) == e for b in range(magma.size))
+        for a in range(magma.size)
+    )
 
 
 def analyze_magmas(size: int) -> dict:
@@ -44,7 +53,7 @@ def analyze_magmas(size: int) -> dict:
             "commutative": int(counts.commutative),
             "has_identity": int(counts.has_identity),
             "monoids": int(counts.monoid),
-            "groups": 0,  # count_properties doesn't track inverse yet
+            "groups": int(counts.group),
         }
 
     magmas = generate_all_magmas(size)
@@ -71,33 +80,31 @@ def analyze_magmas(size: int) -> dict:
             results["has_identity"] += 1
         if assoc and has_id:
             results["monoids"] += 1
+            if _has_inverses(magma):
+                results["groups"] += 1
 
     return results
-
-
-def find_property_correlations(size: int) -> list[tuple[str, str, int, int]]:
-    """Find correlations between properties."""
-    if _rust is not None:
-        counts = _rust.count_properties(size)
-        return [("associative", "commutative", int(counts.assoc_and_comm), int(counts.total))]
-
-    magmas = generate_all_magmas(size)
-    both = sum(1 for m in magmas if m.is_associative() and m.is_commutative())
-    return [("associative", "commutative", both, len(magmas))]
 
 
 def find_implication_counterexamples(
     premise: str, conclusion: str, max_size: int = 3
 ) -> list[Counterexample]:
     """
-    Find counterexamples to implication: premise => conclusion.
+    Find every counterexample to implication: premise => conclusion.
 
     premise, conclusion are strings like "associative", "commutative", etc.
+    The list is complete for sizes 2 to max_size, so its length is a true count.
+    max_size may not exceed MAX_EXHAUSTIVE_SIZE.
     Uses Rust find_counterexamples() when available for ~100x speedup.
     """
+    if max_size > MAX_EXHAUSTIVE_SIZE:
+        raise ValueError(f"max_size={max_size} too large (max {MAX_EXHAUSTIVE_SIZE})")
+
     if _rust is not None:
         try:
-            rust_magmas = _rust.find_counterexamples(premise, conclusion, max_size, 100)
+            # The Rust search stops at a limit; allow every magma to match.
+            limit = sum(n ** (n * n) for n in range(2, max_size + 1))
+            rust_magmas = _rust.find_counterexamples(premise, conclusion, max_size, limit)
             return [
                 Counterexample(
                     premise_id=-1,

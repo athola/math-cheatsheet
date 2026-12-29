@@ -7,14 +7,20 @@ This directory contains TLA+ specifications for exploring finite magma state spa
 ```
 tla/
 ├── MagmaSpecifications/
+│   ├── Size2Check.tla         # The spec TLC checks: all 16 size-2 magmas
 │   ├── Magma.tla              # Basic magma definitions and properties
 │   ├── EquationChecking.tla   # Term evaluation and equation satisfaction
 │   ├── MagmaModel.tla         # Concrete magma models for testing
 │   ├── TEST_MODEL.tla         # Test theorems and property checking
+│   ├── Size2Check.cfg         # TLC configuration for Size2Check
 │   ├── MagmaModel.cfg         # TLC configuration for MagmaModel
 │   └── EquationChecking.cfg   # TLC configuration for equation checking
 └── Counterexamples/           # (TODO) Automated counterexample generation
 ```
+
+Only `Size2Check.tla` is machine-checked. `Magma.tla` and `Invariants.tla` parse but
+only define operators. The other modules are sketches that SANY rejects; each one's
+header says why.
 
 ## Prerequisites
 
@@ -53,34 +59,23 @@ Concrete magma examples:
 
 ### Via Toolbox (GUI)
 1. Open TLA+ Toolbox
-2. Create new spec → Add `Magma.tla`, `EquationChecking.tla`, `MagmaModel.tla`
-3. Create model → Use `.cfg` files or configure manually
+2. Create new spec → Add `Size2Check.tla`
+3. Create model → behaviour spec `Spec`, invariant `TypeOK`
 4. Run model checker
 
 ### Via Command Line
 ```bash
-# Navigate to TLA+ Tools directory
-cd /path/to/tla/tools
-
-# Run TLC on test model
-java -cp tla2tools.jar tlc2.TLC \
-  -depth 10 \
-  -deadlock \
-  /home/alext/math-cheatsheet/tla/MagmaSpecifications/TEST_MODEL
+cd tla/MagmaSpecifications
+java -cp ../tools/tla2tools.jar tlc2.TLC -config Size2Check.cfg Size2Check.tla
 ```
 
 ### Via Python Wrapper
 ```python
-from tla_wrapper import run_tlc, parse_tlc_output
+# With PYTHONPATH=src:tla/python
+from tla_bridge import TLAModelChecker
 
-# Run model checker
-result = run_tlc("TEST_MODEL", specs=["Magma", "EquationChecking", "MagmaModel"])
-
-# Parse results
-if result["status"] == "success":
-    print("All properties verified!")
-else:
-    print(f"Counterexample found: {result['counterexample']}")
+checker = TLAModelChecker("tla/MagmaSpecifications")
+holds, trace = checker.check_property("Size2Check", "TypeOK", {})
 ```
 
 ## Equation Encoding

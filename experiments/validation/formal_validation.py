@@ -7,9 +7,61 @@ the cheatsheet's formal verification claims.
 """
 
 import json
+import re
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+# Machine-checked artifacts, keyed by (claim_type, e1_property, e2_property).
+# Do NOT add entries here without an actual theorem/TLC run backing them.
+#
+# Lean entries map to (theorem_name, proof_file); check_lean_proofs verifies
+# the theorem is really declared in that file before trusting the entry.
+_LEAN_PROVEN: dict[tuple[str, str | None, str | None], tuple[str, str]] = {
+    ("false_implication", "idempotence", "commutativity"): (
+        "idemp_not_implies_comm",
+        "lean/EquationalTheories/Invariants.lean",
+    ),
+}
+
+# Pairs witnessed at size 2 by TLC. Entries map to (operator, spec_file);
+# check_tla_specs verifies that the spec still asserts the operator. The TLC
+# run itself is `make tla-check`.
+_TLC_WITNESSED: dict[tuple[str, str | None, str | None], tuple[str, str]] = {
+    ("false_implication", "idempotence", "commutativity"): (
+        "IdempNotCommExists",
+        "tla/MagmaSpecifications/Size2Check.tla",
+    ),
+    ("false_implication", "associativity", "commutativity"): (
+        "AssocNotCommExists",
+        "tla/MagmaSpecifications/Size2Check.tla",
+    ),
+}
+
+
+def _declares_finished_theorem(lean_source: str, name: str) -> bool:
+    """True if ``name`` is a theorem outside comments whose proof has no ``sorry``."""
+    code = re.sub(r"/-.*?-/|--[^\n]*", "", lean_source, flags=re.DOTALL)
+    match = re.search(
+        rf"^theorem {re.escape(name)}\b(.*?)(?=^\S|\Z)", code, re.DOTALL | re.MULTILINE
+    )
+    return match is not None and not re.search(r"\b(?:sorry|admit)\b", match.group(1))
+
+
+def _spec_asserts(tla_source: str, operator: str) -> bool:
+    """True if the spec defines ``operator`` and lists it in ``Size2Facts``.
+
+    Size2Facts is the conjunction that Size2Check.tla puts in an ASSUME, so TLC
+    refuses to run if any conjunct is false.
+    """
+    code = re.sub(r"\(\*.*?\*\)|\\\*[^\n]*", "", tla_source, flags=re.DOTALL)
+    facts = re.search(r"^Size2Facts ==(.*?)(?=^\S|\Z)", code, re.DOTALL | re.MULTILINE)
+    return (
+        re.search(rf"^{re.escape(operator)} ==", code, re.MULTILINE) is not None
+        and re.search(r"^ASSUME .*\bSize2Facts\b", code, re.MULTILINE) is not None
+        and facts is not None
+        and re.search(rf"/\\ {re.escape(operator)}\b", facts.group(1)) is not None
+    )
 
 
 @dataclass
@@ -44,8 +96,6 @@ class FormalValidator:
     def __init__(self, project_root: Path):
         """Initialize validator with project paths."""
         self.project_root = project_root
-        self.lean_dir = project_root / "lean" / "EquationalTheories"
-        self.tla_dir = project_root / "tla"
         self.cheatsheet_path = project_root / "cheatsheet" / "v1.txt"
 
     def scan_cheatsheet_claims(self) -> list[FormalClaim]:
@@ -92,54 +142,78 @@ class FormalValidator:
         return claims
 
     def check_lean_proofs(self, claims: list[FormalClaim]) -> list[FormalClaim]:
-        """Check which claims have Lean formal proofs."""
-        lean_files = list(self.lean_dir.rglob("*.lean"))
+        """Check which claims are covered by an actually-proven Lean theorem.
 
+        Earlier versions matched keywords against raw ``.lean`` text, which
+        misread the catalog data records in ``Implication.lean`` (plain
+        String fields, not theorems) as proofs. Verification now requires
+        the claim's property pair to be in the explicit allow-list AND the
+        named theorem to be declared, without ``sorry``, in the cited file.
+        This does not run Lean; ``make lean-check`` does.
+        """
         for claim in claims:
-            # Check if there's a Lean file that might verify this claim
-            for lean_file in lean_files:
-                content = lean_file.read_text()
-                # Simple keyword matching
-                e1_keywords = self._extract_keywords(claim.equation_e1)
-                e2_keywords = self._extract_keywords(claim.equation_e2 or "")
-                all_keywords = e1_keywords + e2_keywords
-
-                if all_keywords and all(kw in content.lower() for kw in all_keywords):
-                    claim.lean_verified = True
-                    claim.proof_path = str(lean_file.relative_to(self.project_root))
-                    break
+            key = self._claim_key(claim)
+            entry = _LEAN_PROVEN.get(key)
+            if entry is None:
+                continue
+            theorem_name, rel_path = entry
+            proof_file = self.project_root / rel_path
+            if proof_file.exists() and _declares_finished_theorem(
+                proof_file.read_text(encoding="utf-8"), theorem_name
+            ):
+                claim.lean_verified = True
+                claim.proof_path = rel_path
 
         return claims
 
     def check_tla_specs(self, claims: list[FormalClaim]) -> list[FormalClaim]:
-        """Check which claims have TLA+ specifications."""
-        tla_files = list(self.tla_dir.rglob("*.tla"))
+        """Check which claims have a machine-checked TLC witness.
 
+        Only ``Size2Check.tla`` is run by TLC; the other ``.tla`` files are
+        operator libraries or sketches that do not parse. A claim is
+        TLA-verified only if its property pair is in the allow-list and
+        Size2Check still asserts the witness. This does not run TLC;
+        ``make tla-check`` does.
+        """
         for claim in claims:
-            if claim.claim_type == "false_implication":
-                # Counterexample claims should have TLA+ models
-                for tla_file in tla_files:
-                    content = tla_file.read_text().lower()
-                    if "counterexample" in content or "model" in content:
-                        claim.tla_verified = True
-                        claim.counterexample_path = str(tla_file.relative_to(self.project_root))
-                        break
+            entry = _TLC_WITNESSED.get(self._claim_key(claim))
+            if entry is None:
+                continue
+            operator, rel_path = entry
+            spec_file = self.project_root / rel_path
+            if spec_file.exists() and _spec_asserts(
+                spec_file.read_text(encoding="utf-8"), operator
+            ):
+                claim.tla_verified = True
+                claim.counterexample_path = rel_path
 
         return claims
 
-    def _extract_keywords(self, text: str) -> list[str]:
-        """Extract searchable keywords from an equation."""
-        keywords = []
+    def _claim_key(self, claim: FormalClaim) -> tuple[str, str | None, str | None]:
+        """Normalize a claim to (claim_type, e1_property, e2_property)."""
+        return (
+            claim.claim_type,
+            self._property_of(claim.equation_e1),
+            self._property_of(claim.equation_e2 or ""),
+        )
+
+    @staticmethod
+    def _property_of(text: str) -> str | None:
+        """Map free-form cheatsheet claim text to a canonical property name."""
         text = text.lower()
         if "assoc" in text:
-            keywords.append("associative")
+            return "associativity"
         if "commut" in text:
-            keywords.append("commutative")
+            return "commutativity"
+        if "idempot" in text:
+            return "idempotence"
+        if "left identity" in text:
+            return "left_identity"
+        if "right identity" in text:
+            return "right_identity"
         if "identity" in text or "e*x" in text:
-            keywords.append("identity")
-        if "idempotent" in text or "x*x" in text:
-            keywords.append("idempotent")
-        return keywords
+            return "identity"
+        return None
 
     def generate_report(self, claims: list[FormalClaim]) -> FormalValidationReport:
         """Generate formal validation report."""
@@ -177,6 +251,7 @@ class FormalValidator:
 
         with open(output_path, "w") as f:
             json.dump(data, f, indent=2)
+            f.write("\n")  # keep the committed report end-of-file-fixer clean
 
 
 def main():

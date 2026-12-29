@@ -8,6 +8,7 @@ Feature: TLA+ bridge utilities for equation evaluation and counterexample search
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -181,6 +182,39 @@ class TestSearchCounterexample:
         with pytest.raises(ValueError, match="out of range"):
             search_counterexample([0], 1, max_size=2)
 
+    @pytest.mark.unit
+    def test_default_max_size_searches_to_the_end(self):
+        """
+        Scenario: No counterexample exists and the caller accepts the defaults
+        Given eq1 => eq1, whose search visits every size
+        When search_counterexample is called without max_size
+        Then None is returned, with or without the Rust extension
+        """
+        assert search_counterexample([1], 1) is None
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("rust", [None, MagicMock()], ids=["python", "rust"])
+    def test_unsearchable_size_raises_instead_of_returning_none(self, monkeypatch, rust):
+        """
+        Scenario: The requested size cannot be searched exhaustively
+        Given max_size=4
+        When search_counterexample is called with or without Rust
+        Then ValueError is raised, because None would mean "searched, none found"
+        """
+        monkeypatch.setattr(tla_bridge, "_rust_generate", rust)
+        with pytest.raises(ValueError, match="max_size=4 too large"):
+            search_counterexample([1], 1, max_size=4)
+
+    @pytest.mark.unit
+    def test_missing_equations_file_raises(self, monkeypatch, tmp_path):
+        """
+        Scenario: equations.txt is not there
+        Then FileNotFoundError is raised rather than None ("none found") returned
+        """
+        monkeypatch.setattr(tla_bridge, "_ETP_EQUATIONS_PATH", tmp_path / "equations.txt")
+        with pytest.raises(FileNotFoundError):
+            search_counterexample([43], 4512)
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # TLAModelChecker.check_property
@@ -276,14 +310,112 @@ class TestTLAModelCheckerCheckProperty:
     def test_config_generation_includes_constants(self):
         """
         Scenario: Generated TLC config file contains CONSTANTS section
-        Given constants dict {"N": 2, "Elements": {0, 1}}
-        When _generate_config is called
-        Then the returned string contains each constant name
+        Given constants dict {"N": 2, "Elements": {0}, "Flag": True, "Name": "a"}
+        When _generate_config is called for the invariant TypeOK
+        Then it is a valid TLC config that names the behaviour and the invariant
         """
         checker = self._checker()
-        cfg = checker._generate_config({"N": 2, "Elements": {0, 1}})
-        assert "N" in cfg
-        assert "Elements" in cfg
+        constants = {"N": 2, "Elements": {0}, "Flag": True, "Name": "a"}
+        assert checker._generate_config("TypeOK", constants) == (
+            "SPECIFICATION Spec\n"
+            "INVARIANT TypeOK\n"
+            "CONSTANTS\n"
+            "    N = 2\n"
+            "    Elements = {0}\n"
+            "    Flag = TRUE\n"
+            '    Name = "a"\n'
+        )
+
+    @pytest.mark.unit
+    def test_constant_that_tlc_cannot_read_raises(self):
+        with pytest.raises(TypeError, match="cannot express"):
+            self._checker()._generate_config("TypeOK", {"T": (0, 1)})
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("exit_code", [10, 75, 150, 151, 255])
+    def test_raises_when_tlc_reaches_no_verdict(self, tmp_path, exit_code):
+        """
+        Scenario: TLC stops on a parse, configuration or evaluation error
+        Given TLC exits with a code other than success or invariant violation
+        When check_property is called
+        Then RuntimeError is raised instead of reporting a violated property
+        """
+        (tmp_path / "Magma.tla").write_text("---- MODULE Magma ----\n====\n")
+        checker = TLAModelChecker(tla_dir=str(tmp_path))
+        proc = MagicMock(stdout="Error: Parsing failed.\n", stderr="", returncode=exit_code)
+
+        with patch.object(
+            TLAModelChecker, "_find_tla_tools", return_value=Path("/fake/tla2tools.jar")
+        ):
+            with patch("subprocess.run", return_value=proc):
+                with pytest.raises(RuntimeError, match="could not check TypeOK"):
+                    checker.check_property("Magma", "TypeOK", {})
+
+
+_REPO_SPECS = Path(__file__).resolve().parent.parent / "tla" / "MagmaSpecifications"
+
+_COUNTER_SPEC = """---- MODULE Counter ----
+EXTENDS Naturals
+CONSTANT N
+VARIABLE x
+Init == x = 0
+Next == x < N /\\ x' = x + 1
+Spec == Init /\\ [][Next]_x
+Bounded == x <= N
+Small == x < 2
+====
+"""
+
+_TABLE_SPEC = """---- MODULE Table ----
+EXTENDS TLC
+VARIABLE x
+op == {table}
+Spec == x = 0 /\\ [][UNCHANGED x]_x
+IsXor == op = [p \\in {{0, 1}} \\X {{0, 1}} |-> IF p[1] = p[2] THEN 0 ELSE 1]
+====
+"""
+
+
+def _tlc_available() -> bool:
+    jar = TLAModelChecker(tla_dir=str(_REPO_SPECS))._find_tla_tools()
+    return jar is not None and shutil.which("java") is not None
+
+
+@pytest.mark.skipif(not _tlc_available(), reason="java or tla2tools.jar not installed")
+class TestCheckPropertyWithRealTLC:
+    """Feature: check_property agrees with the real TLC. Runs only where TLC is installed."""
+
+    @pytest.fixture
+    def checker(self, tmp_path, monkeypatch):
+        jar = TLAModelChecker(tla_dir=str(_REPO_SPECS))._find_tla_tools()
+        monkeypatch.setattr(TLAModelChecker, "_find_tla_tools", lambda self: jar)
+        (tmp_path / "Counter.tla").write_text(_COUNTER_SPEC)
+        return TLAModelChecker(tla_dir=str(tmp_path))
+
+    def test_size2check_passes_and_leaves_no_files(self, checker, tmp_path):
+        shutil.copy(_REPO_SPECS / "Size2Check.tla", tmp_path)
+        assert checker.check_property("Size2Check", "TypeOK", {}) == (True, None)
+        assert {p.name for p in tmp_path.iterdir()} == {"Counter.tla", "Size2Check.tla"}
+
+    def test_verdict_depends_on_the_property(self, checker):
+        assert checker.check_property("Counter", "Bounded", {"N": 5}) == (True, None)
+        holds, trace = checker.check_property("Counter", "Small", {"N": 5})
+        assert holds is False
+        assert trace is not None and "Invariant Small is violated" in trace and "x = 2" in trace
+
+    def test_unknown_property_is_not_a_violation(self, checker):
+        with pytest.raises(RuntimeError, match="exit code 151"):
+            checker.check_property("Counter", "NoSuchOperator", {"N": 5})
+
+    def test_unparsable_module_is_not_a_violation(self, checker, tmp_path):
+        (tmp_path / "Bad.tla").write_text("---- MODULE Bad ----\nSpec == CASE x THEN\n====\n")
+        with pytest.raises(RuntimeError, match="exit code 150"):
+            checker.check_property("Bad", "TypeOK", {})
+
+    def test_exported_magma_is_readable_by_tlc(self, checker, tmp_path):
+        table = Magma(size=2, operation=[[0, 1], [1, 0]]).to_tla()
+        (tmp_path / "Table.tla").write_text(_TABLE_SPEC.format(table=table))
+        assert checker.check_property("Table", "IsXor", {}) == (True, None)
 
 
 # ──────────────────────────────────────────────────────────────────────────────

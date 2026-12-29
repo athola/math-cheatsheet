@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -21,6 +20,7 @@ from typing import Any
 
 # Requires PYTHONPATH=src:tla/python (set by Makefile)
 from data_models import Counterexample, Magma
+from equation_analyzer import parse_equation
 
 _logger = logging.getLogger(__name__)
 
@@ -36,13 +36,25 @@ except ImportError:
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _ETP_EQUATIONS_PATH = _PROJECT_ROOT / "research" / "data" / "etp" / "equations.txt"
 
+# Largest carrier generate_all_magmas can enumerate: size 4 has 4^16 (about 4.3
+# billion) operations, too many to hold as objects in either backend.
+MAX_EXHAUSTIVE_SIZE = 3
+
+# TLC exit codes (tlc2.output.EC.ExitStatus) for a completed check and for the
+# violation of a checked state invariant. Every other code means that TLC did
+# not reach a verdict: 10 false ASSUME, 75 evaluation error, 150 parse error,
+# 151 bad configuration, 255 unexpected exception.
+_TLC_SUCCESS = 0
+_TLC_INVARIANT_VIOLATED = 12
+
 
 @functools.lru_cache(maxsize=8)
 def generate_all_magmas(size: int) -> tuple:
     """
     Generate all magmas of a given size.
 
-    Warning: This grows as n^(n^2), so only use for small n.
+    Warning: This grows as n^(n^2), so sizes above ``MAX_EXHAUSTIVE_SIZE``
+    raise ValueError, with or without the Rust extension.
     Returns a tuple (hashable for caching).
 
     When the Rust extension is available, returns ``magma_core.Magma``
@@ -51,11 +63,13 @@ def generate_all_magmas(size: int) -> tuple:
     Both expose the same API: op(), is_associative(), is_commutative(),
     has_identity(), is_idempotent(), cayley_table_str(), to_tla().
     """
+    if size > MAX_EXHAUSTIVE_SIZE:
+        raise ValueError(
+            f"Size {size} too large for exhaustive generation (max {MAX_EXHAUSTIVE_SIZE})"
+        )
+
     if _rust_generate is not None:
         return tuple(_rust_generate(size))
-
-    if size > 4:
-        raise ValueError(f"Size {size} too large for exhaustive generation")
 
     magmas = []
     n = size
@@ -96,9 +110,7 @@ def evaluate_equation(magma: Magma, equation: str, assignment: dict[str, int]) -
     Returns:
         True if LHS and RHS evaluate to the same element under the assignment.
     """
-    from equation_analyzer import parse_equation as _parse
-
-    eq = _parse(equation)
+    eq = parse_equation(equation)
     required = eq.lhs.variables() | eq.rhs.variables()
     missing = required - set(assignment)
     if missing:
@@ -111,30 +123,33 @@ def evaluate_equation(magma: Magma, equation: str, assignment: dict[str, int]) -
 
 
 def search_counterexample(
-    equations_holding: list[int], equation_to_test: int, max_size: int = 4
+    equations_holding: list[int], equation_to_test: int, max_size: int = MAX_EXHAUSTIVE_SIZE
 ) -> Counterexample | None:
     """Search for a magma where all ``equations_holding`` hold but ``equation_to_test`` does not.
 
     Equations are identified by their 1-based line number in the ETP equations.txt file.
-    Searches exhaustively over magmas of size 2 up to ``max_size`` (capped at 3 for
-    pure-Python fallback to avoid 4^16 ≈ 4B table enumeration; Rust extension allows 4).
+    Searches exhaustively over magmas of size 2 up to ``max_size``. Size 1 is skipped
+    because every equation holds there.
 
     Args:
         equations_holding: List of ETP equation IDs that must hold in the witness magma.
         equation_to_test: ETP equation ID that must *not* hold in the witness magma.
-        max_size: Maximum magma carrier size to search.
+        max_size: Maximum magma carrier size to search, at most ``MAX_EXHAUSTIVE_SIZE``.
 
     Returns:
         A Counterexample if a witness is found, or None if none exists up to max_size.
 
     Raises:
-        ValueError: If any equation ID is out of range for equations.txt.
+        ValueError: If any equation ID is out of range for equations.txt, or
+            ``max_size`` is too large to search exhaustively.
+        FileNotFoundError: If equations.txt is missing.
     """
-    from equation_analyzer import parse_equation as _parse
-
-    if not _ETP_EQUATIONS_PATH.exists():
-        _logger.warning("equations.txt not found at %s", _ETP_EQUATIONS_PATH)
-        return None
+    # None means "searched and found nothing", so refuse a size that would
+    # not be searched instead of quietly stopping earlier.
+    if max_size > MAX_EXHAUSTIVE_SIZE:
+        raise ValueError(
+            f"max_size={max_size} too large for exhaustive search (max {MAX_EXHAUSTIVE_SIZE})"
+        )
 
     lines = _ETP_EQUATIONS_PATH.read_text(encoding="utf-8").splitlines()
     total_equations = len(lines)
@@ -142,15 +157,12 @@ def search_counterexample(
     def _load(eq_id: int):
         if eq_id < 1 or eq_id > total_equations:
             raise ValueError(f"Equation ID {eq_id} out of range 1-{total_equations}")
-        return _parse(lines[eq_id - 1].strip())
+        return parse_equation(lines[eq_id - 1].strip())
 
     premises = [_load(eid) for eid in equations_holding]
     target = _load(equation_to_test)
 
-    # Pure Python is too slow for size 4 (4^16 ≈ 4B tables); cap unless Rust available.
-    py_max = min(max_size, 4 if _rust_generate is not None else 3)
-
-    for size in range(2, py_max + 1):
+    for size in range(2, max_size + 1):
         for magma_obj in generate_all_magmas(size):
             m = to_python_magma(magma_obj)
             table = m.operation
@@ -184,21 +196,25 @@ class TLAModelChecker:
     def check_property(
         self, module: str, property_name: str, constants: dict[str, Any]
     ) -> tuple[bool, str | None]:
-        """Run TLC model checker to verify a property.
+        """Run TLC to check that a state invariant holds in every reachable state.
 
         Args:
-            module: TLA+ module name (without .tla extension).
-            property_name: Name of the property/invariant to check (for logging).
-            constants: CONSTANTS to inject into the TLC config file.
+            module: TLA+ module name (without .tla extension). The module must
+                define its behaviour as ``Spec``, as Size2Check.tla does.
+            property_name: Operator in ``module`` to check as an INVARIANT.
+            constants: Values for the module's CONSTANTS: ints, strings, bools
+                or sets of these. TLC config files cannot hold tuples.
 
         Returns:
-            (True, None) if no error found; (False, trace) where trace is the
-            error/counterexample output from TLC.
+            (True, None) if the invariant holds; (False, trace) if TLC found a
+            state that violates it, where trace is TLC's error output.
 
         Raises:
-            RuntimeError: If tla2tools.jar is not found.
+            RuntimeError: If tla2tools.jar is not found, TLC times out (>120 s),
+                or TLC stops without a verdict (parse error, unknown property,
+                missing constant, false ASSUME, evaluation error).
             FileNotFoundError: If the .tla module file does not exist.
-            RuntimeError: If TLC times out (>120 s).
+            TypeError: If a constant cannot be written in a TLC config file.
         """
         jar = self._find_tla_tools()
         if jar is None:
@@ -208,69 +224,69 @@ class TLAModelChecker:
         if not tla_file.exists():
             raise FileNotFoundError(f"TLA+ module not found: {tla_file}")
 
-        config = self._generate_config(constants)
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".cfg", delete=False) as f:
-            f.write(config)
-            config_path = f.name
+        config = self._generate_config(property_name, constants)
 
-        cmd = [
-            "java",
-            "-XX:+UseParallelGC",
-            "-cp",
-            str(jar),
-            "tlc2.TLC",
-            "-deadlock",
-            "-cleanup",
-            "-config",
-            config_path,
-            str(tla_file),
-        ]
-        _logger.debug("Running TLC: %s", " ".join(cmd))
-
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                cwd=self.tla_dir,
-            )
-            output = proc.stdout + proc.stderr
-
-            if "No error has been found" in output or (
-                "Finished computing initial states" in output and proc.returncode == 0
-            ):
-                return True, None
-
-            error_lines = [
-                line for line in output.splitlines() if "Error" in line or "State" in line
+        # -metadir keeps TLC's state files out of the source tree.
+        with tempfile.TemporaryDirectory() as workdir:
+            config_path = Path(workdir) / f"{module}.cfg"
+            config_path.write_text(config, encoding="utf-8")
+            cmd = [
+                "java",
+                "-XX:+UseParallelGC",
+                "-cp",
+                str(jar.resolve()),
+                "tlc2.TLC",
+                "-deadlock",
+                "-noGenerateSpecTE",
+                "-metadir",
+                workdir,
+                "-config",
+                str(config_path),
+                str(tla_file.resolve()),
             ]
-            trace = "\n".join(error_lines) if error_lines else output
-            return False, trace
+            _logger.debug("Running TLC: %s", " ".join(cmd))
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    cwd=self.tla_dir,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(f"TLC timed out after 120s for module {module}") from exc
 
-        except subprocess.TimeoutExpired:
-            raise RuntimeError(f"TLC timed out after 120s for module {module}")
-        finally:
-            os.unlink(config_path)
+        if proc.returncode == _TLC_SUCCESS:
+            return True, None
 
-    def _generate_config(self, constants: dict[str, Any]) -> str:
-        lines = ["------- MODULE MagmaModelConf -------"]
-        for name, value in constants.items():
-            lines.append(f"{name} == {self._format_tla_value(value)}")
-        lines.append("=================================")
-        return "\n".join(lines)
+        output = proc.stdout + proc.stderr
+        if proc.returncode != _TLC_INVARIANT_VIOLATED:
+            raise RuntimeError(
+                f"TLC could not check {property_name} in {module} "
+                f"(exit code {proc.returncode}):\n{output}"
+            )
+        error_at = output.find("Error:")
+        return False, output[max(error_at, 0) :]
+
+    def _generate_config(self, property_name: str, constants: dict[str, Any]) -> str:
+        lines = ["SPECIFICATION Spec", f"INVARIANT {property_name}"]
+        if constants:
+            lines.append("CONSTANTS")
+            lines.extend(
+                f"    {name} = {self._format_tla_value(value)}" for name, value in constants.items()
+            )
+        return "\n".join(lines) + "\n"
 
     def _format_tla_value(self, value: Any) -> str:
         if isinstance(value, set):
             return "{" + ", ".join(self._format_tla_value(v) for v in value) + "}"
-        elif isinstance(value, list):
-            return "<<" + ", ".join(self._format_tla_value(v) for v in value) + ">>"
-        elif isinstance(value, bool):
+        if isinstance(value, bool):
             return "TRUE" if value else "FALSE"
-        elif isinstance(value, str):
+        if isinstance(value, str):
             return f'"{value}"'
-        else:
+        if isinstance(value, int):
             return str(value)
+        raise TypeError(f"TLC config files cannot express {value!r}")
 
 
 # Predefined counterexamples for common non-implications

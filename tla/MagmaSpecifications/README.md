@@ -4,6 +4,11 @@ This directory contains TLA+ specifications for exploring finite magmas and veri
 
 ## Files
 
+### Size2Check.tla
+The only module TLC checks. It enumerates all 16 size-2 operations and asserts the
+property counts and two non-implications (associativity and idempotence each fail to
+imply commutativity). The modules below are not machine-checked.
+
 ### Magma.tla
 Core magma specification defining:
 - Magma structure (set with binary operation)
