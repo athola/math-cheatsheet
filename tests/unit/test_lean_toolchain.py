@@ -19,8 +19,10 @@ def test_missing_lean_skips_locally(no_lean):
 
 def test_missing_lean_fails_when_required(no_lean, monkeypatch):
     monkeypatch.setenv("REQUIRE_LEAN", "1")
-    with pytest.raises(pytest.fail.Exception, match="not on PATH"):
+    # An uncaught skip would mark this test skipped, not failed, so catch both.
+    with pytest.raises((pytest.fail.Exception, pytest.skip.Exception)) as outcome:
         require_lean()
+    assert outcome.type is pytest.fail.Exception
 
 
 def test_present_lean_lets_the_test_run(no_lean, monkeypatch, tmp_path):

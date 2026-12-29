@@ -111,8 +111,10 @@ class TestInstances:
         assert _analyze("x * y = y * x", "x * y = z * x").verdict is not TRUE
 
     def test_swapped_sides_match_up_to_renaming(self):
-        result = _analyze("x * (y * z) = (x * y) * z", "(a * b) * c = a * (b * c)")
-        assert result.verdict is TRUE
+        h, t = "x * (y * z) = (x * y) * z", "(a * b) * c = a * (b * c)"
+        assert _analyze(h, t).verdict is TRUE
+        # Rewriting proves this pair too, so check the matcher on its own.
+        assert is_instance(parse_equation_terms(h), parse_equation_terms(t))
 
 
 class TestNoGuessing:
