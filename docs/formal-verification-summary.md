@@ -120,24 +120,26 @@ Analyze proofs and counterexamples to extract reusable patterns:
 
 ## Verified Implications
 
-### True Implications (Lean Verified)
+Only the rows that name a theorem or a TLC check are machine-checked.
+The others are standard facts argued on paper.
 
-| Implication | Confidence | Lean Module |
-|-------------|------------|-------------|
-| Two-sided identity ⇒ unilateral identity | 100% | Core.lean |
-| Identity + commutative ⇒ two-sided identity | 100% | Implication.lean |
-| Reflexive (identical equations) | 100% | Implication.lean |
-| Standard ⇒ extended associativity | 75% | Derivable |
+### True Implications
 
-### False Implications (TLA+ Verified)
+| Implication | Machine-checked by |
+|-------------|--------------------|
+| Reflexive (identical equations) | `implies_refl` in Core.lean |
+| Two-sided identity ⇒ unilateral identity | not machine-checked |
+| Identity + commutative ⇒ two-sided identity | not machine-checked |
 
-| Implication | Confidence | Counterexample |
-|-------------|------------|----------------|
-| Associativity ⇒ commutativity | 95% | Matrix multiplication |
-| Commutativity ⇒ associativity | 95% | RPS operation |
-| Idempotence ⇒ commutativity | 90% | Asymmetric magma |
-| Left identity ⇒ right identity | 85% | Left-only structures |
-| Left identity ⇒ two-sided identity | 85% | Left-only structures |
+### False Implications
+
+| Implication | Counterexample | Machine-checked by |
+|-------------|----------------|--------------------|
+| Idempotence ⇒ commutativity | Left projection, size 2 | `idemp_not_implies_comm` in Invariants.lean; TLC (Size2Check) |
+| Associativity ⇒ commutativity | Left projection, size 2 | TLC (Size2Check); `cross_language` tests |
+| Commutativity ⇒ associativity | `[[1,1],[1,0]]`, size 2 | `cross_language` tests |
+| Left identity ⇒ right identity | Right projection, size 2 | not machine-checked |
+| Left identity ⇒ two-sided identity | Right projection, size 2 | not machine-checked |
 
 ---
 
@@ -201,14 +203,12 @@ Cheatsheet: "Red flag: Non-commutative operation ⇒ E₁ ⇒ commutativity FALS
 
 ### Python ↔ Lean Tooling (v0.2.2)
 - `src/lean_bridge.py`:
-  - `counterexample_to_lean` — emit a Lean 4 `example` block witnessing
-    a FALSE implication via a finite counterexample magma (#32)
   - `counterexample_to_lean_theorem` — emit a real theorem
     `¬ (H_prop → T_prop) := by decide` over the synthesised
     `op_<name>` on `Fin n`. The negation-of-implication form makes the
     proposition decidable on the finite carrier; ten sample
-    counterexamples are verified end-to-end against `lean` in CI via
-    the `cross_language` pytest marker (#64)
+    counterexamples are checked against `lean` by the `cross_language`
+    tests (#32, #64)
 - `src/lean_coverage.py` — scan `.lean` declarations for remaining
   `sorry`/`admit` placeholders and report completion rate (#25);
   log+skip on unreadable files instead of crashing (#61)
@@ -247,16 +247,16 @@ Formally: Mod(E₁) ⊆ Mod(E₂)
 
 ### Running Lean Proofs
 ```bash
-cd lean/EquationalTheories
-lake build
-lake exe build
+make lean-check
 ```
 
 ### Running TLA+ Model Checker
 ```bash
-java -cp tla/tla2tools.jar tlc2.TLC -depth 4 \
-  tla/Counterexamples/CounterexampleExplorer.tla
+make tla-check
 ```
+
+This runs `Size2Check.tla`, the only specification here that TLC can
+execute. The other `.tla` files are operator libraries or sketches.
 
 ### Running Validation
 ```bash

@@ -21,7 +21,7 @@ answer "Does Equation 1 imply Equation 2?" for equational laws of magmas.
 
 **Acceptance Criteria**:
 - [ ] Parse all 4694 equations from ETP format (◇ operator, variables x,y,z,w,u,v)
-- [ ] Load the 4693x4694 CSV implication matrix into queryable format
+- [ ] Load the 4694x4694 CSV implication matrix into queryable format
 - [ ] Decode values: 3=proven TRUE, -3=proven FALSE, 4=conj TRUE, -4=conj FALSE
 - [ ] Query any (eq_i, eq_j) pair in <1ms
 - [ ] Classify each equation: collapse/tautology/weak/mid/strong
@@ -122,7 +122,7 @@ answer "Does Equation 1 imply Equation 2?" for equational laws of magmas.
 | Collapse equations | 1,496 (31.9%) |
 | TRUE from collapse | 85.9% of all TRUE |
 | Non-collapse TRUE rate | 7.7% |
-| Equivalence classes | 4,015 unique patterns |
+| Equivalence classes | 1,415 |
 | Always-FALSE baseline | 62.9% accuracy |
 | Collapse+default baseline | ~90% accuracy |
 

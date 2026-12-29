@@ -23,16 +23,20 @@ All notable changes to this project will be documented in this file.
   theorems `¬ (H_prop → T_prop) := by decide` over the synthesised
   `op_<name>` on `Fin n`. The negation-of-implication form makes the
   proposition decidable on the finite carrier; ten sample counter-
-  examples are verified end-to-end against `lean` in CI via the
-  `cross_language` pytest marker (#64)
-- Phase 6 rewrite observability: `_rewrite_to_normal_form` now returns
-  `(Term, RewriteStatus)` where status is `'normal_form'`, `'cycle'`,
-  or `'budget'`. Budget exhaustion is logged at DEBUG so practitioners
-  can identify implications discoverable by raising the step limit (#60)
-- `_match_pattern` snapshot/restore on failure so partial bindings
-  cannot leak into sibling sub-matches; protects any future
-  AC-matching extension or pattern-cache reuse from silently-wrong
-  matches (#60)
+  examples are checked against `lean` by the `cross_language` tests,
+  and the CI job fails if `lean` is missing (#64)
+- Phase 6 rewrite observability: each rewrite reports whether it ended
+  in a normal form, a cycle or an exhausted budget. Budget exhaustion is
+  logged at DEBUG so practitioners can identify implications
+  discoverable by raising the step limit (#60)
+- Pattern matching restores its bindings on failure, so a partial match
+  cannot leak into sibling sub-matches (#60)
+- `src/cayley.py`: one validator for Cayley tables, shared by
+  `CounterexampleMagma`, `Magma` and the Lean bridge. Ragged, empty,
+  out-of-range and non-integer tables are rejected everywhere
+- Soundness tests in the default suite: for a set of laws that
+  reaches every phase, each TRUE is checked against all size-2 magmas
+  and each FALSE witness is evaluated
 - ETPEquations loader aggregates every parse failure into a single
   `ExceptionGroup` instead of aborting on the first error; users with
   five typos see five errors in one shot rather than re-running five
@@ -48,8 +52,6 @@ All notable changes to this project will be documented in this file.
 - Term parser-error coverage: unbalanced parens, bare leading
   operator, trailing operator, and manual-construction OP/VAR
   invariant violations (#59)
-- Phase 6 × Phase 7c interaction test pinning that the rewrite TRUE
-  proof beats the op-count FALSE heuristic when both apply (#59)
 - Mock-patched `Equation.holds_in` call counter for
   `_size_2_satisfactions` cache so a cache bypass or hashability
   regression fails an assertion rather than just slowing the corpus (#59)
@@ -61,25 +63,25 @@ All notable changes to this project will be documented in this file.
   the script behaviour is unchanged (#51)
 - `ImplicationOracle.equivalence_classes` returns a `MappingProxyType`
   view over `frozenset` values; the cached row-profile mapping can no
-  longer be corrupted by callers via `.discard`/`.add` (#52/M4)
+  longer be corrupted by callers via `.discard`/`.add` (#52)
 - `parse_verdict` emits `logger.warning` when a `VERDICT:` line is
   present but unparseable, distinguishing LLM-compliance failures from
-  the legitimate "no verdict line at all" case (#52/M5)
+  the legitimate "no verdict line at all" case (#52)
 - `Magma`, `AnalysisResult`, and `CounterexampleMagma` are now
   `frozen=True`; Cayley tables and properties are stored as nested
   tuples. `m.operation[0][0] = 99` (the silent-corruption case) raises
   `TypeError` instead of producing an invalid magma. `__post_init__`
   accepts list-of-list inputs for back-compat (#55, #58)
 - `Term.__post_init__` validates the OP/VAR invariant at construction.
-  `Term(NodeType.OP)` (no children) and `Term(NodeType.VAR)` (empty
-  name) now raise `ValueError` immediately rather than passing
-  construction and surfacing only inside `_lr()` at every traversal (#58)
+  An OP node without both children or with a name, a VAR node without a
+  name or with children, and an unknown node type now raise
+  `ValueError` immediately (#58)
 - `_size_2_satisfactions` switched from `functools.cache` to
   `functools.lru_cache(maxsize=8192)` to bound memory in long-running
   consumers (notebooks, batch jobs, server processes); 8192 is plenty
   for the 4694-equation corpus (#58)
-- `PredictionResult.phase` typed via `Literal[...]` and validated
-  against `_VALID_PHASE_PREFIXES` in `__post_init__`. A typo like
+- `PredictionResult.phase` is validated against the known phases in
+  `__post_init__`. A typo like
   `"P6-defualt"` fails fast at construction time rather than slipping
   through string-literal comparisons (#53)
 - `ImplicationOracle._VALID_VALUES` annotated `Final` and derived from
@@ -90,12 +92,59 @@ All notable changes to this project will be documented in this file.
 - `Magma.from_dict_operation` accepts `carrier=None` and infers size
   from the dict keys; the parameter was previously redundant because
   `range(size)` was the only legal value (#55)
+- The analyzer returns TRUE only with a proof and FALSE only with a
+  witness magma (or, for `x = x`, the free magma). Everything else is
+  UNKNOWN. `DecisionProcedure` still defaults UNKNOWN to FALSE
+- `Equation` is frozen, and `DecisionProcedure.collapse_ids` is a
+  `frozenset`
+- `DecisionProcedure.predict` raises `KeyError` for an unknown equation
+  id
+- `ImplicationOracle` groups equations by the truth of their
+  implications, not by whether each entry is proven or conjectured,
+  which gives 1,415 classes. Malformed matrix files are rejected with
+  the row and column of the bad value
+- Wrong rules in `cheatsheet/final.txt` and `competition-v1.txt` are
+  corrected against the full matrix. LLM scores measured on earlier
+  text have not been re-measured
+
+- `Magma.to_tla` (Python and Rust) emits a TLA+ function that TLC can
+  read; a module that embeds it must `EXTENDS TLC`
+- `formal_validation.py` counts a claim as verified only when a named
+  theorem or a TLC check backs it: 1 of 13 for Lean and 2 of 13 for
+  TLA+, previously reported as 7 and 4
+
+- `check_accuracy_gate.py` also scores a seeded sample of the matrix, and
+  both numbers must reach the threshold. New options `--sample`,
+  `--seed`, `--equations` and `--matrix`; it exits 1 below the threshold
+  and 2 when something cannot be measured
+- The LLM evaluator's cache key includes the model and the prompt, so
+  caches written by earlier versions are ignored. Results report
+  `api_errors`, `unparseable` and `attempted`, and a run that scores
+  nothing exits 1
+- `parse_verdict` accepts markdown around the keyword, uses the last
+  `VERDICT:` line, and rejects values such as `NOT TRUE`
+- `generate_lean_proofs.py` writes complete proofs to
+  `Counterexamples.lean` for false implications with a finite witness
+- `download_etp_data.py` validates files before moving them into place,
+  writes the `.sha256` sidecar and accepts `--force`
+- `make tla-check` runs `Size2Check`, the only module TLC can execute
+
+### Removed
+- Analyzer Phases 1d, 2 and 7. Each could return a verdict without a
+  proof or a witness, and some of those verdicts were wrong. Phase 3 now
+  covers the sound part of Phase 7, the side swap
+- `lean_bridge.counterexample_to_lean`; use
+  `counterexample_to_lean_theorem`
+- `data/equations.txt`, a copy of `research/data/etp/equations.txt`
+- The `--cheatsheet` option of `competition_sim.py`, which had no effect
+- The unused `compute_accuracy_metrics` and `find_property_correlations`
+- The unused `timeout_seconds` and `progress_callback` parameters of the
+  counterexample generator
 
 ### Fixed
-- `tokenize_equation` surfaces unrecognised characters via `UserWarning`
-  instead of silently dropping them; new `strict=True` parameter raises
-  `ValueError`. Previous behaviour produced `["x","*","y"]` for both
-  `"x * y"` and `"x1 * y"` (#54)
+- `tokenize_equation` raises `ValueError` with the position of an
+  unrecognised character, and reads `x1` as one variable. Previously
+  both `"x * y"` and `"x1 * y"` produced `["x","*","y"]` (#54)
 - `wilson_ci` validates `0 <= successes <= total` and rejects `total=0`
   with non-zero successes; previously clamp-masked into a meaningless
   interval, hiding caller bugs like accuracy passed as a float instead
@@ -108,6 +157,33 @@ All notable changes to this project will be documented in this file.
   contradicted the `UNKNOWN` verdict) to `"Inconclusive — no rule
   fired"`. The default-FALSE policy belongs to `DecisionProcedure`,
   not the analyzer (#62)
+- Phase 6 looks for any term common to both rewrite trails instead of
+  comparing end points, so rules that cycle can still prove an
+  implication
+- `src/__init__.py` reported version 0.1.0
+- The pre-commit test hooks could never fail, because `tail` replaced
+  the exit status of the tests. The AI-attribution hook is now installed
+  as a `commit-msg` hook and reads the message being written; run
+  `make pre-commit-install` again to get it
+- An LLM evaluation run survives server errors and keeps the replies it
+  already paid for
+- Problem files with a missing id or a non-boolean answer are rejected;
+  the string `"FALSE"` used to count as true
+- `parse_equations` raises on a file in the wrong format instead of
+  returning nothing
+- `setup_tla_tools.sh` installs to the right directory and exits 1 when
+  the jar does not verify
+- `lean_coverage` ignores commented-out theorems and counts an `axiom` as
+  unfinished
+- The Rust term parser returns an error for deeply nested terms or too
+  many variables instead of aborting the process
+- `counterexample_db` raises on an unreadable record and saves
+  atomically. Before, it dropped the rest of the file and reported those
+  implications as always true
+- `search_counterexample` and `check_property` in `tla_bridge` raise
+  when they cannot reach a verdict instead of returning one
+- `explore_magmas` reports the full number of counterexamples and counts
+  groups; it had stopped at 100 and always reported 0
 
 ### Refactored
 - `_detect_determined_operation` collapses four absorption branches via
@@ -120,8 +196,7 @@ All notable changes to this project will be documented in this file.
   with the rest of the module (#63)
 - `compute_coverage` uses `collections.Counter` directly for the kind
   tally; `lean_bridge` joins arms via a generator expression instead
-  of building a temporary list; `_iter_vars` uses a structural `match`
-  statement (project targets py3.10+) (#63)
+  of building a temporary list (#63)
 
 ### Test
 - Tightened phase assertions in `test_decision_procedure.py`: three
@@ -129,23 +204,11 @@ All notable changes to this project will be documented in this file.
   result.phase or "P6" in result.phase`) replaced with exact phase
   string assertions. A revert of the P5bc-structural dispatch would
   have silently passed under the previous loose form (#56)
-- Renamed `test_side_swap_of_associativity` to acknowledge that
-  Phase 6 closes the associativity flip via rewriting before
-  Phase 7a's side-swap shortcut fires; Phase 7a coverage is now
-  anchored by `test_side_swap_of_commutativity_fires_phase7a`
-  (commutativity's bidirectional rewrite cycles, so Phase 7a
-  genuinely is the proof path there) (#59)
-- Coverage gap fills across branch-touched files: 697 tests pass,
-  total coverage 88%; every executable line in modified files is
-  covered except CLI `__main__` blocks and one defensive branch
-  (`equation_analyzer.py:348` Phase 7c FALSE) that
-  `TestPhase7cFalseDeadByDesign` proves unreachable
-  (`_h_vars_unique` strictness forces `Phase 5` to fire first)
+- Coverage of `src/` is 93%
 
 ### Documentation
-- `_match_pattern` docstring rewritten to call out non-linearity in the
-  pattern as the property that enables `x*x → x` rules; the previous
-  wording inverted "linear-match" terminology (#62)
+- The `match_pattern` docstring names non-linearity in the pattern as
+  the property that enables `x*x → x` rules (#62)
 - `test_phase6_rewrite` docstring is now unambiguous about which
   orientation closes the proof (RHS→LHS yields `x*x → x`) (#62)
 - `_size_2_satisfactions` docstring notes the cache is per-process

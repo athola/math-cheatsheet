@@ -1,12 +1,13 @@
 # Math Cheatsheet — Equational Theories
 
-A formally verified 10KB reference for determining equational implication
-in magmas. Built for the
+A 10KB reference for determining equational implication in magmas,
+checked against the full implication matrix. Built for the
 [SAIR Mathematics Distillation Challenge][sair-challenge],
 using Lean 4, TLA+, Rust, and Python.
 
-**98.01% accuracy** on the full 22M implication matrix
-(4,694 equations, 22,028,942 pairs) | 10,230 bytes of 10,240 limit
+**96.44% agreement** with the full 22M implication matrix
+(4,694 equations, 22,033,636 pairs), or about 81.0% without the
+precomputed labels ([details](#status)) | 10,229 bytes of 10,240 limit
 | current version: `0.2.2` ([CHANGELOG](CHANGELOG.md))
 
 The dataset and canonical proofs are sourced from the upstream
@@ -50,20 +51,28 @@ counterexamples.
 
 | Metric                  | Value         |
 |-------------------------|---------------|
-| Decision procedure accuracy | 98.01% (22M pairs) |
-| Competition problem accuracy | 94.25% (1,200 problems) |
-| Cheatsheet size         | 10,230 / 10,240 bytes |
-| Competition submission  | 9,851 bytes (`competition-v1.txt`) |
+| Decision procedure, with oracle labels | 96.44% (all 22,033,636 pairs) |
+| Decision procedure, without oracle labels | 81.0% (400,000 random pairs) |
+| Cheatsheet size         | 10,229 / 10,240 bytes |
+| Competition submission  | 9,933 bytes (`competition-v1.txt`) |
 | Equations covered       | 4,694         |
-| Decision procedure phases | 11 (P0-P7 + structural) |
-| Test suite              | 697 tests, 88% coverage (100% on `equation_analyzer.py`, `term.py`, `lean_bridge.py`) |
+| Test suite              | about 1,000 tests with the Rust extension and Lean installed, 93% coverage of `src/` |
 | Lean 4 bridge           | Python → Lean counterexample theorems with `decide` discharge (`src/lean_bridge.py`) |
+
+The oracle labels are the collapse set and the equivalence classes, and
+both are computed from the implication matrix itself. The first figure
+therefore measures how well the procedure compresses a known answer key.
+The second is the one to compare with a solver that has not seen the
+answers. Neither figure measures an LLM reading the cheatsheet.
+
+The full run gave no false TRUE. All 784,914 errors are implications the
+procedure could not prove and answered FALSE by default.
 
 ## Example
 
-The cheatsheet is backed by a decision procedure that classifies
-implications between equational laws. For canonical magma properties
-the procedure emits explicit size-3 witnesses:
+An implication fails when some magma satisfies the hypothesis but not
+the target. An exhaustive search finds such witnesses for the classic
+non-implications at size 3:
 
 ```text
 $ make demo-counterexamples
@@ -88,8 +97,9 @@ First counterexample Cayley table:
 
 Each table is a magma operation `op(row, col)`. The first witnesses
 that commutativity does not imply associativity; the second witnesses
-the converse. The same engine drives the 22M-pair evaluation
-reported in [Status](#status).
+the converse. This search is separate from the rule-based procedure
+evaluated in [Status](#status), which tries all size-2 magmas and a few
+larger ones.
 
 ## Quick Start
 
@@ -110,11 +120,11 @@ verification targets; `make test` works with Python alone.
 
 ```bash
 make setup            # create venv, install Python deps
-make test             # run Python test suite (697 tests)
+make test             # run Python test suite
 make test-rust        # run Rust proptest suite
 make lean-check       # check Lean 4 proofs
 make harness          # 5-angle cheatsheet validation
-make tla-check        # run TLC model checker on all TLA+ modules
+make tla-check        # run TLC on the size-2 magma specification
 make check            # all quality gates (lint + typecheck + test + rust)
 ```
 
@@ -149,12 +159,13 @@ The cheatsheet harness validates from five independent angles
 | Regression     | `make harness-regression`  | Cross-version quality comparison        |
 | Competition    | `make harness-competition` | Simulated evaluation format             |
 
-Current cheatsheet: `cheatsheet/final.txt` (10,230 bytes of 10,240 limit).
-Competition submission: `cheatsheet/competition.txt` → `competition-v1.txt` (9,851 bytes).
+Current cheatsheet: `cheatsheet/final.txt` (10,229 bytes of 10,240 limit).
+Competition submission: `cheatsheet/competition.txt` → `competition-v1.txt` (9,933 bytes).
 
 ## Decision Procedure
 
-The multi-phase implication predictor runs 11 phases in sequence:
+The predictor tries these phases in order and stops at the first that
+decides:
 
 | Phase | Name | Decision |
 |-------|------|----------|
@@ -162,17 +173,17 @@ The multi-phase implication predictor runs 11 phases in sequence:
 | P1 | Tautology target | T is x=x → TRUE |
 | P2 | Collapse hypothesis | H forces \|M\|=1 → TRUE |
 | P3 | Tautology hypothesis | H is x=x, T is not → FALSE |
-| P4 | Variable analysis | New vars in T → FALSE |
-| P5 | Substitution | T is H with merged vars → TRUE |
 | P5a | Equivalence class | Same implication profile → TRUE |
-| P5b/c | Structural analysis | Counterexample magmas / determined ops → TRUE/FALSE |
-| P5d | Exhaustive size-2 search | Cached size-2 satisfaction difference → FALSE |
-| P6 | Rewrite analysis | Orient H as rewrite rule, reduce T → TRUE |
-| P7 | Structural heuristics | Side-swap / depth divergence / op-count → TRUE/FALSE |
-| Default | Fallback | → FALSE |
+| P5 | Substitution | T is an instance of H → TRUE |
+| P5b/c | Structural analysis | Proof by rewriting → TRUE; witness magma → FALSE |
+| P4 | Variable analysis | New vars in T → FALSE |
+| P6 | Default | → FALSE |
+
+P2 and P5a use the oracle labels. P4 and P6 are guesses; every other
+phase rests on a proof, a witness magma or the matrix.
 
 Evaluate against the full matrix: `python src/decision_procedure.py`
-Analyze errors: `python src/error_analyzer.py`
+Analyze errors: `python scripts/analyze_errors.py`
 Batch competition scoring: `python src/competition_evaluator.py`
 
 ## Project Structure
@@ -180,13 +191,13 @@ Batch competition scoring: `python src/competition_evaluator.py`
 ```
 math-cheatsheet/
 ├── src/                  # Python core
-│   ├── decision_procedure.py  # 11-phase implication predictor
+│   ├── decision_procedure.py  # Multi-phase implication predictor
 │   ├── term.py                # Canonical Term AST + parser
+│   ├── cayley.py              # Shared Cayley table validation
 │   ├── equation_analyzer.py   # Structural analysis + counterexamples
 │   ├── etp_equations.py       # ETP dataset catalog (4,694 equations)
 │   ├── implication_oracle.py  # 22M ground-truth matrix
 │   ├── competition_evaluator.py # Batch scoring + category breakdown
-│   ├── error_analyzer.py      # Failure pattern analysis
 │   ├── counterexample_generator.py # Exhaustive magma search
 │   ├── lean_bridge.py         # Python → Lean 4 counterexample emitter
 │   ├── lean_coverage.py       # Lean proof coverage dashboard
@@ -195,10 +206,10 @@ math-cheatsheet/
 ├── rust/                 # Rust PyO3 extension (magma_core)
 ├── lean/                 # Lean 4 formal proofs
 ├── tla/                  # TLA+ specs and Python bridge
-├── tests/                # pytest suite (697 tests, 88% coverage)
+├── tests/                # pytest suite
 ├── cheatsheet/           # Cheatsheet versions (v1 → final, competition)
 ├── scripts/              # CLI utilities, TLA+ automation, Lean scaffolding
-├── docs/                 # Specification, plans, analysis, bibliography
+├── docs/                 # Specification and analysis
 ├── research/             # Domain research notes + ETP dataset
 └── Makefile              # Build, test, and validate targets
 ```
@@ -227,10 +238,10 @@ make check                # lint + typecheck + test + rust
 ### Analysis Tools
 
 ```bash
-python src/error_analyzer.py          # break down 22M matrix errors by pattern
+python scripts/analyze_errors.py      # break down 22M matrix errors by pattern
 python src/competition_evaluator.py   # batch scoring with category breakdown
 python src/counterexample_generator.py # exhaustive magma counterexample search
-make tla-check                        # run TLC model checker on TLA+ specs
+make tla-check                        # run TLC on the size-2 magma specification
 make etp-status                       # show ETP dataset summary
 ```
 
@@ -246,19 +257,22 @@ make demo-cheatsheet      # show cheatsheet stats and byte count
 
 ## Continuous Integration
 
-GitHub Actions runs lint (ruff), type-checking (mypy), and the full
-Python test suite on push and pull request to `master`. The workflow
-lives at [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Lean,
-Rust, and TLA+ targets remain local-only because their toolchains
-(elan, cargo, `tla2tools.jar`) are heavier than the Python suite
-warrants for per-PR runs.
+GitHub Actions runs these jobs on push and pull request to `master`
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+
+- lint (ruff) and type-checking (mypy)
+- the Python suite, except tests marked `slow` or `cross_language`
+- the Rust tests
+- the cross-language tests, with the Rust extension and Lean installed
+- the accuracy gate, on a seeded sample of the implication matrix
+
+`make lean-check` (`lake build`), `make tla-check` and the `slow`
+full-matrix tests run locally only.
 
 ## Documentation
 
 - [Specification](docs/specification.md) — cheatsheet requirements
   and acceptance criteria
-- [Implementation plans](docs/plans/) — build strategy and phase
-  breakdowns
 - [Competition rules analysis](docs/competition-rules-analysis.md) —
   constraint deep-dive
 - [Formal verification summary](docs/formal-verification-summary.md) —
@@ -277,8 +291,6 @@ contributors), released under Apache-2.0. This repository reuses
 that dataset and replicates a fraction of its results inside a
 10,240-byte cheatsheet plus an independent multi-language
 verification harness; nothing here supersedes the upstream proofs.
-See [`docs/formal-verification-summary.md`](docs/formal-verification-summary.md)
-for which implications are derived locally vs. cited from upstream.
 
 ## Links
 
