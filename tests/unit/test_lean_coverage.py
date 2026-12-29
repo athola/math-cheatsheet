@@ -208,7 +208,7 @@ class TestCoverageReport:
 
 
 class TestScannerExcludesVendorDirs:
-    """Coverage: line 129 ``if any(part in exclude_dirs ...) : continue``.
+    """Files under an excluded directory are skipped.
 
     The default exclusion set contains ``.lake``, ``lake-packages`` and
     ``build``. A .lean file inside one of those dirs must be skipped so
@@ -247,7 +247,7 @@ class TestScannerExcludesVendorDirs:
 
 
 class TestFormatReportAndMain:
-    """Coverage: _format_report (lines 196-213) and main() CLI (218-234).
+    """Coverage: ``_format_report`` and the ``main`` CLI.
 
     The dashboard's human-readable output and argparse harness round
     out the module to ~95% coverage.

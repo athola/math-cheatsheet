@@ -516,7 +516,7 @@ class TestStructureHeadingFallback:
 
 
 class TestPrintFunctions:
-    """Cover CLI print/report functions (lines 555-685)."""
+    """Cover the CLI print and report functions."""
 
     @pytest.mark.unit
     def test_print_report_all_angles(self, capsys):
