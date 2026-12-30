@@ -143,6 +143,11 @@ class TestScoreMatrixSample:
         assert 0.6 < score < 1.0
 
     @pytest.mark.unit
+    def test_labels_from_the_matrix_are_not_used(self, tmp_path: Path):
+        """A row that is all TRUE would be a collapse label, and always right."""
+        assert self._score(tmp_path, "3,-3,-3\n3,3,3\n3,3,3\n") < 1.0
+
+    @pytest.mark.unit
     def test_same_seed_repeats(self, tmp_path: Path):
         wrong = "3,-3,-3\n3,3,3\n3,3,-3\n"
         assert self._score(tmp_path, wrong, 5) == self._score(tmp_path, wrong, 5)

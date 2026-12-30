@@ -444,10 +444,10 @@ class TestFullMatrixAccuracy:
         assert accuracy >= 0.90, f"Accuracy {accuracy:.4f} is below 90% threshold"
 
     def test_accuracy_at_least_98_percent(self, full_proc: DecisionProcedure):
-        """Stretch goal: maintain ~98% accuracy after equivalence class addition."""
+        """The threshold of the CI accuracy gate, on every pair."""
         result = full_proc.evaluate()
         accuracy = result["accuracy"]
-        assert accuracy >= 0.98, f"Accuracy {accuracy:.4f} is below 98% stretch target"
+        assert accuracy >= 0.98, f"Accuracy {accuracy:.4f} is below 98%"
 
 
 @pytest.mark.slow

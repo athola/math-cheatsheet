@@ -10,6 +10,7 @@ in this order, and the first one to answer wins:
   5a: Equivalence class lookup (same oracle row → TRUE)
   5: Substitution instance (→ TRUE)
   5b/5c: Proof or counterexample from equation_analyzer (→ TRUE/FALSE)
+  5d: Proof by equational completion, chained through other laws (→ TRUE)
   4: New variables in target (→ FALSE, heuristic)
   6: Default (→ FALSE)
 
@@ -23,8 +24,12 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Final, Literal, get_args
 
+import numpy as np
+
+from completion import provable_implications
 from equation_analyzer import (
     Equation,
     ImplicationVerdict,
@@ -48,6 +53,7 @@ DecisionPhase = Literal[
     "P5a-equiv-class",
     "P5b-structural",
     "P5c-structural",
+    "P5d-completion",
     "P6-default",
 ]
 
@@ -119,6 +125,7 @@ class DecisionProcedure:
             self._phase_5a_equiv_class,
             self._phase_5_substitution,
             self._phase_5bc_structural,
+            self._phase_5d_completion,
             self._phase_4_new_vars,
         ]
         for phase_fn in phases:
@@ -185,6 +192,23 @@ class DecisionProcedure:
         if result.verdict is ImplicationVerdict.TRUE:
             return PredictionResult(True, f"P5b-structural({result.phase})", result.reason)
         return PredictionResult(False, f"P5c-structural({result.phase})", result.reason)
+
+    @cached_property
+    def _provable(self) -> np.ndarray:
+        """``[h, t]`` by position in ``ids()``; built the first time it is needed."""
+        laws = [self.equations[eq_id] for eq_id in self.equations.ids()]
+        return provable_implications([(law.lhs, law.rhs) for law in laws])
+
+    @cached_property
+    def _position(self) -> dict[int, int]:
+        return {eq_id: i for i, eq_id in enumerate(self.equations.ids())}
+
+    def _phase_5d_completion(self, h_id: int, t_id: int) -> PredictionResult | None:
+        if self._provable[self._position[h_id], self._position[t_id]]:
+            return PredictionResult(
+                True, "P5d-completion", "Derived from the hypothesis by equational completion"
+            )
+        return None
 
     def predict_bool(self, h_id: int, t_id: int) -> bool:
         """Simple bool prediction for accuracy evaluation."""

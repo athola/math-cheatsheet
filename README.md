@@ -5,8 +5,8 @@ checked against the full implication matrix. Built for the
 [SAIR Mathematics Distillation Challenge][sair-challenge],
 using Lean 4, TLA+, Rust, and Python.
 
-**96.44% agreement** with the full 22M implication matrix
-(4,694 equations, 22,033,636 pairs), or about 81.0% without the
+**99.30% agreement** with the full 22M implication matrix
+(4,694 equations, 22,033,636 pairs), or 99.17% without the
 precomputed labels ([details](#status)) | 10,229 bytes of 10,240 limit
 | current version: `0.2.2` ([CHANGELOG](CHANGELOG.md))
 
@@ -51,8 +51,8 @@ counterexamples.
 
 | Metric                  | Value         |
 |-------------------------|---------------|
-| Decision procedure, with oracle labels | 96.44% (all 22,033,636 pairs) |
-| Decision procedure, without oracle labels | 81.0% (400,000 random pairs) |
+| Decision procedure, with oracle labels | 99.30% (all 22,033,636 pairs) |
+| Decision procedure, without oracle labels | 99.17% (all 22,033,636 pairs) |
 | Cheatsheet size         | 10,229 / 10,240 bytes |
 | Competition submission  | 9,933 bytes (`competition-v1.txt`) |
 | Equations covered       | 4,694         |
@@ -71,8 +71,10 @@ python scripts/competition_sim.py --n 50000 --out /tmp/sim.json
 python scripts/competition_sim.py --n 50000 --out /tmp/sim.json --no-oracle-labels
 ```
 
-The full run gave no false TRUE. All 784,914 errors are implications the
-procedure could not prove and answered FALSE by default.
+The full runs gave no false TRUE. All errors (154,143 with labels,
+183,782 without) are implications the procedure could not prove and
+answered FALSE by default. The CI accuracy gate scores the procedure
+without labels.
 
 ## Example
 
@@ -182,11 +184,17 @@ decides:
 | P5a | Equivalence class | Same implication profile → TRUE |
 | P5 | Substitution | T is an instance of H → TRUE |
 | P5b/c | Structural analysis | Proof by rewriting → TRUE; witness magma → FALSE |
+| P5d | Completion | Proof found by equational completion → TRUE |
 | P4 | Variable analysis | New vars in T → FALSE |
 | P6 | Default | → FALSE |
 
 P2 and P5a use the oracle labels. P4 and P6 are guesses; every other
 phase rests on a proof, a witness magma or the matrix.
+
+P5d derives short consequences of every law once, by overlapping the law
+with itself, and chains them through the other laws. It uses nothing
+from the matrix. For the full list it takes about 20 seconds on 16 cores
+the first time a pair needs it.
 
 Evaluate against the full matrix: `python src/decision_procedure.py`
 Analyze errors: `python scripts/analyze_errors.py`
@@ -200,6 +208,7 @@ math-cheatsheet/
 │   ├── decision_procedure.py  # Multi-phase implication predictor
 │   ├── term.py                # Canonical Term AST + parser
 │   ├── cayley.py              # Shared Cayley table validation
+│   ├── completion.py          # Completion prover, chains laws into proofs
 │   ├── equation_analyzer.py   # Structural analysis + counterexamples
 │   ├── etp_equations.py       # ETP dataset catalog (4,694 equations)
 │   ├── implication_oracle.py  # 22M ground-truth matrix

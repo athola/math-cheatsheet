@@ -31,6 +31,9 @@ All notable changes to this project will be documented in this file.
   discoverable by raising the step limit (#60)
 - Pattern matching restores its bindings on failure, so a partial match
   cannot leak into sibling sub-matches (#60)
+- `src/completion.py`: a prover based on equational completion, used as
+  phase `P5d-completion`. Without any labels from the matrix, agreement
+  rises from about 81.0% to 99.17% of all pairs, with no false TRUE (#79)
 - `src/cayley.py`: one validator for Cayley tables, shared by
   `CounterexampleMagma`, `Magma` and the Lean bridge. Ragged, empty,
   out-of-range and non-integer tables are rejected everywhere
@@ -113,7 +116,8 @@ All notable changes to this project will be documented in this file.
   theorem or a TLC check backs it: 1 of 13 for Lean and 2 of 13 for
   TLA+, previously reported as 7 and 4
 
-- `check_accuracy_gate.py` also scores a seeded sample of the matrix, and
+- `check_accuracy_gate.py` also scores a seeded sample of the matrix,
+  without giving the procedure any labels from the matrix, and
   both numbers must reach the threshold. New options `--sample`,
   `--seed`, `--equations` and `--matrix`; it exits 1 below the threshold
   and 2 when something cannot be measured

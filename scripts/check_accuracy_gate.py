@@ -4,7 +4,8 @@
 Intended for CI (#23). Two checks must both reach the threshold:
 
 1. A seeded random sample of the ETP implication matrix, scored through
-   ``DecisionProcedure``. This is the number that says how good the procedure is.
+   ``DecisionProcedure``. The procedure doesn't get the labels computed from the
+   matrix, so this says how much it can prove, not how much it can look up.
 2. The curated known-answer problems, run through the harness, whose
    "Accuracy: X.XX%" line is parsed.
 
@@ -70,7 +71,7 @@ def parse_accuracy_pct(text: str) -> float | None:
 def score_matrix_sample(equations: Path, matrix: Path, n: int, seed: int) -> tuple[int, int]:
     """Score ``n`` seeded random pairs of the matrix; return ``(correct, n)``."""
     oracle = ImplicationOracle(matrix)
-    procedure = DecisionProcedure(ETPEquations(equations), oracle)
+    procedure = DecisionProcedure(ETPEquations(equations))
     pairs = sample_pairs(oracle, n, random.Random(seed))
     correct = sum(procedure.predict_bool(h_id, t_id) == actual for h_id, t_id, actual in pairs)
     return correct, n

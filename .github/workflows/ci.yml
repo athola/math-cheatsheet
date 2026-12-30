@@ -69,7 +69,8 @@ jobs:
 
   accuracy-gate:
     # Regression #23: fail the build if accuracy on the curated problems or
-    # on a seeded sample of the matrix is below the threshold. The scoring
+    # on a seeded sample of the matrix is below the threshold. The matrix is
+    # used only to score: the procedure gets no labels from it. The scoring
     # and threshold logic live in scripts/check_accuracy_gate.py and are
     # unit-tested under tests/unit/test_check_accuracy_gate.py.
     runs-on: ubuntu-latest

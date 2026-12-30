@@ -131,9 +131,14 @@ _PHASE_SUGGESTIONS: dict[str, str] = {
         " The delegated counterexample/heuristic phase rejected an implication"
         " the matrix confirms; widen the analyzer's acceptance criteria."
     ),
+    "P5d-completion": (
+        "Phase 5d errors: the completion prover claimed an implication that ground"
+        " truth rejects. Its steps are sound by design, so look for a bug in"
+        " src/completion.py."
+    ),
     "P6-default": (
         "Phase 6 errors: the default FALSE catchall misses true implications."
-        " This is the main area for new rules."
+        " Raise the search bounds in src/completion.py or add rules."
     ),
 }
 
