@@ -29,7 +29,7 @@ model-checked.
 ## Find a Counterexample
 
 To refute E1 ⇒ E2, find a magma where E1 holds and E2 fails. The search over
-magmas of size 2 and 3 is in Python, in [`../python/`](../python/):
+magmas of size 2 and 3 is in Python, in `src/counterexample_generator.py`:
 
 ```bash
 make find-counterexamples SIZE=3
