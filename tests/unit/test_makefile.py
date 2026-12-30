@@ -54,6 +54,48 @@ def test_documented_targets_exist():
     assert used - set(TARGETS) == set()
 
 
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+CI_TARGETS = {
+    name
+    for path in WORKFLOWS
+    for words in re.findall(r"run: make ([^\n&|;]+)", path.read_text(encoding="utf-8"))
+    for name in words.split()
+    if "=" not in name
+}
+
+
+def test_ci_runs_the_same_checks_as_make():
+    assert CI_TARGETS - set(TARGETS) == set()
+    assert CI_TARGETS >= {
+        "setup",
+        "pre-commit",
+        "lint",
+        "typecheck",
+        "test-rust",
+        "test-cross-language",
+        "accuracy-gate",
+        "tla-check",
+        "lean-check",
+    }
+
+
+def test_ci_targets_do_not_need_the_venv():
+    """CI installs into its own Python; only ``setup`` and the hooks make a venv."""
+    commands = "".join(
+        make("--dry-run", target, "PYTHON=python")
+        for target in sorted(CI_TARGETS - {"setup", "pre-commit"})
+    )
+    assert "venv/bin" not in commands
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda path: path.name)
+def test_ci_jobs_are_limited(workflow: Path):
+    """The prover can hang when it is broken, and GitHub waits six hours by default."""
+    text = workflow.read_text(encoding="utf-8")
+    assert text.count("runs-on:") == text.count("timeout-minutes:") > 0
+    assert "\npermissions:\n  contents: read\n" in text
+
+
 def test_install_rust_works_without_an_activated_venv():
     """maturin only finds the environment through VIRTUAL_ENV or ``.venv``."""
     assert f'VIRTUAL_ENV="{ROOT}/venv"' in recipe("install-rust")

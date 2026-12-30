@@ -63,3 +63,10 @@ def test_commit_msg_hooks_are_installed():
     text = _CONFIG.read_text(encoding="utf-8")
     assert "stages: [commit-msg]" in text
     assert re.search(r"^default_install_hook_types: \[.*\bcommit-msg\b.*\]$", text, re.MULTILINE)
+
+
+def test_dependency_changes_run_the_rust_tests():
+    """``types: [rust]`` matches only .rs files, so Cargo.toml was left out."""
+    hook = _CONFIG.read_text(encoding="utf-8").split("- id: rust-test\n")[1].split("- id:")[0]
+    assert "files: ^rust/\n" in hook
+    assert "types:" not in hook

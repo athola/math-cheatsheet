@@ -2,24 +2,47 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
   pull_request:
-    branches: [main, master]
+    branches: [master]
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run for the old one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   python-lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: ruff check src/ tests/ scripts/ experiments/ tla/python/
-      - run: mypy src/ --ignore-missing-imports
+      - run: make lint typecheck PYTHON=python
+
+  pre-commit:
+    # Sets up a checkout as the README says and runs every local hook, so this
+    # also covers formatting, file hygiene and the cheatsheet size limit.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: make setup
+      - run: make pre-commit
 
   python-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -33,6 +56,7 @@ jobs:
 
   rust-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       # PyO3 builds against this Python and rejects versions newer than it knows.
@@ -40,10 +64,11 @@ jobs:
         with:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
-      - run: cd rust && cargo test --release
+      - run: make test-rust
 
   cross-language:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [python-test, rust-test]
     steps:
       - uses: actions/checkout@v7
@@ -64,7 +89,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       # Downloads the toolchain, so the first test doesn't time out doing it.
       - run: lean --version
-      - run: PYTHONPATH=src:tla/python pytest tests/ -v -m cross_language
+      - run: make test-cross-language PYTHON=python
         env:
           REQUIRE_LEAN: "1"
 
@@ -75,6 +100,7 @@ jobs:
     # and threshold logic live in scripts/check_accuracy_gate.py and are
     # unit-tested under tests/unit/test_check_accuracy_gate.py.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [python-test]
     steps:
       - uses: actions/checkout@v7
@@ -85,4 +111,4 @@ jobs:
       - name: Download ETP data
         run: python scripts/download_etp_data.py
       - name: Enforce accuracy threshold
-        run: PYTHONPATH=src:tla/python python scripts/check_accuracy_gate.py --threshold 98.0
+        run: make accuracy-gate PYTHON=python

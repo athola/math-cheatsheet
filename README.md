@@ -297,13 +297,15 @@ GitHub Actions runs these jobs on push and pull request to `master`
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
 
 - lint (ruff) and type-checking (mypy)
+- `make setup` and every pre-commit hook, on a fresh checkout
 - the Python suite, except tests marked `slow` or `cross_language`
 - the Rust tests
 - the cross-language tests, with the Rust extension and Lean installed
 - the accuracy gate, on a seeded sample of the implication matrix
 
-`make lean-check` (`lake build`), `make tla-check` and the `slow`
-full-matrix tests run locally only.
+A second workflow ([`formal.yml`](.github/workflows/formal.yml)) runs
+`make lean-check` and `make tla-check` when the proofs or specifications
+change. The `slow` full-matrix tests run locally only.
 
 ## Documentation
 

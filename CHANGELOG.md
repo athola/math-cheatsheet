@@ -102,6 +102,10 @@ All notable changes to this project will be documented in this file.
 - `Equation` remembers the small magmas it holds in, instead of an
   unbounded `functools.cache` keyed by the equation. The memory is
   released with the equation, and lookups no longer hash its terms (#58)
+- CI runs the same `make` targets as a local checkout, tests `make setup`
+  and all pre-commit hooks, and checks the Lean proofs and TLA+
+  specification when they change. Jobs have a time limit and read-only access
+- Changing `rust/Cargo.toml` runs the Rust tests in the pre-commit hook
 - `make` targets no longer overwrite committed files: `competition-sim`,
   `generate-data` and `evaluate-llm` write to `build/`. `install-rust` works
   without an activated virtual environment, `test-quick` leaves out the slow

@@ -4,10 +4,11 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
+# CI has no venv and passes PYTHON=python.
 PYTHON := venv/bin/python
-PYTEST := venv/bin/python -m pytest
-RUFF := venv/bin/ruff
-MYPY := venv/bin/mypy
+PYTEST := $(PYTHON) -m pytest
+RUFF := $(PYTHON) -m ruff
+MYPY := $(PYTHON) -m mypy
 PYTHONPATH := PYTHONPATH=src:tla/python
 
 # Settings for single runs, for example: make competition-sim N=500 SEED=1
