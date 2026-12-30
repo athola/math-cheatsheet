@@ -34,6 +34,10 @@ All notable changes to this project will be documented in this file.
 - `src/completion.py`: a prover based on equational completion, used as
   phase `P5d-completion`. Without any labels from the matrix, agreement
   rises from about 81.0% to 99.98% of all pairs, with no false TRUE (#79)
+- `make` targets for commands that had none: `evaluate-matrix`,
+  `evaluate-problems`, `evaluate-llm`, `analyze-errors`,
+  `find-counterexamples` and `lean-coverage`. A test keeps the Makefile, its
+  help and the docs in step
 - `src/proof_cache.py`: the prover's result is stored in the user's cache
   directory, so only the first run waits for it. The file is replaced
   when it is damaged or when the laws or the prover change
@@ -98,6 +102,15 @@ All notable changes to this project will be documented in this file.
 - `Equation` remembers the small magmas it holds in, instead of an
   unbounded `functools.cache` keyed by the equation. The memory is
   released with the equation, and lookups no longer hash its terms (#58)
+- `make` targets no longer overwrite committed files: `competition-sim`,
+  `generate-data` and `evaluate-llm` write to `build/`. `install-rust` works
+  without an activated virtual environment, `test-quick` leaves out the slow
+  tests, `demo-cheatsheet` runs the real compliance check, and `make help`
+  lists `validate-v2`. `evaluate-baseline` is gone, because the script it ran
+  was deleted earlier
+- `competition_evaluator` scores the full matrix on all cores, in about two
+  minutes on 16 cores. It skips a problem file that holds something else, such
+  as a saved login error, and says so
 - `DecisionProcedure.evaluate` scores large matrices on all cores. The
   full matrix takes minutes instead of hours, so the `slow` accuracy
   tests can be run

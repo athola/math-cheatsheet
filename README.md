@@ -130,6 +130,7 @@ verification targets; `make test` works with Python alone.
 make setup            # create venv, install Python deps
 make test             # run Python test suite
 make test-rust        # run Rust proptest suite
+make install-rust     # optional: build the Rust extension into the venv
 make lean-check       # check Lean 4 proofs
 make harness          # 5-angle cheatsheet validation
 make tla-check        # run TLC on the size-2 magma specification
@@ -200,15 +201,14 @@ on 16 cores. The result is stored in `~/.cache/math-cheatsheet` (or under
 change to the laws or the prover starts over; the files are safe to
 delete.
 
-Evaluate against the full matrix (about three minutes on 16 cores):
-`python src/decision_procedure.py`
-Analyze errors: `python scripts/analyze_errors.py`
-Test Claude with the cheatsheet on 60 sampled pairs:
-`python src/llm_evaluator.py --sample 60`. This runs on the Claude account that
-Claude Code is signed in to (`claude auth login`) and counts against its plan.
-Add `--backend api` to use `ANTHROPIC_API_KEY` instead (needs the `llm` extra).
+Score the full matrix, by phase and by category (about two minutes on 16
+cores): `make evaluate-matrix`
 
-Batch competition scoring: `python src/competition_evaluator.py`
+Test Claude with the cheatsheet on 60 sampled pairs:
+`make evaluate-llm LLM_SAMPLE=60`. This runs on the Claude account that
+Claude Code is signed in to (`claude auth login`) and counts against its plan.
+To use `ANTHROPIC_API_KEY` instead (needs the `llm` extra), run
+`python src/llm_evaluator.py --backend api`.
 
 ## Project Structure
 
@@ -245,7 +245,8 @@ math-cheatsheet/
 ### Testing
 
 ```bash
-make test                 # full Python suite
+make test                 # full Python suite, including the slow tests
+make test-quick           # fast tests only, stops at the first failure
 make test-property        # property-based tests (Hypothesis)
 make test-cross-language  # Python/Rust consistency checks
 make test-rust            # Rust proptest invariants
@@ -264,12 +265,21 @@ make check                # lint + typecheck + test + rust
 ### Analysis Tools
 
 ```bash
-python scripts/analyze_errors.py      # break down 22M matrix errors by pattern
-python src/competition_evaluator.py   # batch scoring with category breakdown
-python src/counterexample_generator.py # exhaustive magma counterexample search
-make tla-check                        # run TLC on the size-2 magma specification
-make etp-status                       # show ETP dataset summary
+make evaluate-matrix       # score all 22M pairs by phase and category
+make evaluate-problems     # score the competition problem files
+make evaluate-llm          # ask Claude 10 questions, on your Claude plan
+make analyze-errors        # group errors by pattern on 5,000 pairs
+make competition-sim       # score 50 random pairs
+make accuracy-gate         # fail if accuracy is below 98%
+make find-counterexamples  # exhaustive magma counterexample search
+make lean-coverage         # Lean declarations with unfinished proofs
+make tla-check             # run TLC on the size-2 magma specification
+make etp-status            # show ETP dataset summary
 ```
+
+Settings go after the target: `make analyze-errors SAMPLE=20000`,
+`make competition-sim N=500 SEED=1`, `make find-counterexamples SIZE=3`.
+Result files are written to `build/`, which git ignores.
 
 ### Demos
 
@@ -278,7 +288,7 @@ make demo                 # run all demos
 make demo-magmas          # generate and inspect size-2 magmas
 make demo-properties      # magma property census (size 2-3)
 make demo-counterexamples # find counterexamples to non-implications
-make demo-cheatsheet      # show cheatsheet stats and byte count
+make demo-cheatsheet      # check every cheatsheet version against the rules
 ```
 
 ## Continuous Integration
