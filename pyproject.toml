@@ -28,7 +28,7 @@ notebook = [
     "seaborn>=0.13",
 ]
 llm = [
-    "openai>=3.75",
+    "openai>=3.76",
     "anthropic>=2.25",
 ]
 
