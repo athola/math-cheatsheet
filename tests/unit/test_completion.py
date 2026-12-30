@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from completion import provable_implications
+from completion import _Rewriter, provable_implications
 from decision_procedure import DecisionProcedure
 from equation_analyzer import ALL_SIZE_2_MAGMAS, CounterexampleMagma, parse_equation
 from etp_equations import ETPEquations
@@ -29,6 +29,12 @@ def prove(*texts: str) -> np.ndarray:
         ("x * y = y * x", "(a * a) * b = b * (a * a)"),
         # An instance of a lemma that is not in the list.
         ("x = x * (y * x)", "x * x = (x * x) * x"),
+        # Both sides of the target simplify to the same term.
+        ("x = x * y", "x * y = (x * x) * x"),
+        # Commutativity used below the root.
+        ("x * y = y * x", "(x * y) * x = x * (y * x)"),
+        # A constant operation: z on the right is not bound by the left side.
+        ("x * x = y * z", "(x * y) * x = x * (y * y)"),
         # Both constant on every pair of arguments.
         ("x * y = z * w", "x * (y * z) = (w * u) * v"),
     ],
@@ -52,6 +58,49 @@ def test_collapse_law_implies_everything():
 @pytest.mark.unit
 def test_collapse_law_implies_targets_of_any_size():
     assert prove("x = (y * x) * (z * w)", "((((x * x) * x) * x) * x) * x = x")[0].all()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "law",
+    [
+        "x = y * ((x * y) * (z * y))",
+        "x = y * ((z * y) * (x * y))",
+        "x = (y * x) * ((z * x) * y)",
+        "x = (y * (x * z)) * (x * y)",
+        "x = ((y * x) * (y * z)) * y",
+        "x = ((y * z) * (y * x)) * y",
+    ],
+)
+def test_a_hidden_collapse_is_found(law: str):
+    """These need lemmas larger than the law; each forces a single element."""
+    assert prove(law, "x = y")[0].all()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("hypothesis", "target"),
+    [
+        # A consequence is in the list as found, though it does not simplify away.
+        ("x * (y * z) = (w * z) * x", "x * (y * z) = (w * u) * x"),
+        # Earlier results are simplified again once there are more rules.
+        ("x = y * ((z * z) * (x * y))", "x = y * ((x * (x * y)) * x)"),
+        # A rule with a variable factor also applies to a product there.
+        ("x = x * (x * y)", "x = x * ((x * x) * y)"),
+        # A collapse law implies everything, even when x = y is not in the list.
+        ("x = y * ((x * y) * (z * y))", "x * y = (z * w) * u"),
+    ],
+)
+def test_each_part_of_the_search_is_needed(hypothesis: str, target: str):
+    assert prove(hypothesis, target)[0, 1]
+
+
+@pytest.mark.unit
+def test_proofs_are_chained_through_other_laws():
+    first, last = "x = y * (z * (x * (y * z)))", "(x * x) * x = (y * x) * y"
+    middle = "(x * x) * y = (z * y) * z"
+    assert not prove(first, last)[0, 1]
+    assert prove(first, middle, last)[0, 2]
 
 
 @pytest.mark.unit
@@ -79,10 +128,19 @@ def test_false_implications_stay_unproven():
 
 
 @pytest.mark.unit
-def test_laws_beyond_the_enumerated_size_get_no_wrong_answer():
-    """Five operations is more than the search looks up, so nothing is found."""
+def test_targets_beyond_the_enumerated_size_are_simplified():
+    """Lemmas and instances are only looked up to four operations; this has five."""
     big = "((((x * x) * x) * x) * x) * x = x"
-    assert prove("x * x = x", big).tolist() == [[True, False], [False, True]]
+    assert prove("x * x = x", big).tolist() == [[True, True], [False, True]]
+
+
+@pytest.mark.unit
+def test_rewriting_that_does_not_terminate_is_an_error():
+    """A wrong orientation must fail, not hang."""
+    rewriter = _Rewriter()
+    rewriter.extend([((0, 1), (1, 0), True)])
+    with pytest.raises(RuntimeError, match="does not terminate"):
+        rewriter.normalize((0, 1))
 
 
 @pytest.mark.unit

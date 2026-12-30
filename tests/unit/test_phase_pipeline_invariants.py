@@ -14,7 +14,6 @@ import pytest
 
 from equation_analyzer import (
     ImplicationVerdict,
-    _size_2_satisfactions,
     analyze_implication,
     parse_equation,
 )
@@ -75,21 +74,9 @@ class TestPhase4bCacheCallReduction:
     """
 
     @pytest.mark.unit
-    def test_size_2_satisfactions_caches_per_equation(self):
-        # Clear any prior cache entries so the call count is deterministic.
-        _size_2_satisfactions.cache_clear()
+    @pytest.mark.parametrize(("models", "count"), [("size_2_models", 16), ("canonical_models", 7)])
+    def test_an_equation_checks_each_magma_once(self, models: str, count: int):
         h = parse_equation("x * y = y * x")
-        # Wrap holds_in to count invocations from the cache function.
-        original_holds_in = type(h).holds_in
-        with mock.patch.object(type(h), "holds_in", autospec=True) as mocked:
-            mocked.side_effect = original_holds_in
-            _size_2_satisfactions(h)
-            first_call_count = mocked.call_count
-            assert first_call_count == 16, (
-                f"First evaluation must check all 16 size-2 magmas; got {first_call_count} calls."
-            )
-            _size_2_satisfactions(h)
-            assert mocked.call_count == first_call_count, (
-                "Cached lookup must not call holds_in again;"
-                f" got {mocked.call_count - first_call_count} extra calls."
-            )
+        with mock.patch.object(type(h), "holds_in", autospec=True, return_value=True) as holds:
+            assert getattr(h, models) == getattr(h, models) == frozenset(range(count))
+        assert holds.call_count == count

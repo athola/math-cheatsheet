@@ -33,7 +33,10 @@ All notable changes to this project will be documented in this file.
   cannot leak into sibling sub-matches (#60)
 - `src/completion.py`: a prover based on equational completion, used as
   phase `P5d-completion`. Without any labels from the matrix, agreement
-  rises from about 81.0% to 99.17% of all pairs, with no false TRUE (#79)
+  rises from about 81.0% to 99.98% of all pairs, with no false TRUE (#79)
+- `src/proof_cache.py`: the prover's result is stored in the user's cache
+  directory, so only the first run waits for it. The file is replaced
+  when it is damaged or when the laws or the prover change
 - `src/cayley.py`: one validator for Cayley tables, shared by
   `CounterexampleMagma`, `Magma` and the Lean bridge. Ragged, empty,
   out-of-range and non-integer tables are rejected everywhere
@@ -55,9 +58,9 @@ All notable changes to this project will be documented in this file.
 - Term parser-error coverage: unbalanced parens, bare leading
   operator, trailing operator, and manual-construction OP/VAR
   invariant violations (#59)
-- Mock-patched `Equation.holds_in` call counter for
-  `_size_2_satisfactions` cache so a cache bypass or hashability
-  regression fails an assertion rather than just slowing the corpus (#59)
+- Mock-patched `Equation.holds_in` call counter, so evaluating an
+  equation twice in the same magma fails an assertion rather than just
+  slowing the corpus (#59)
 
 ### Changed
 - `evaluate_with_llm` raises `OSError` instead of calling `sys.exit`
@@ -79,10 +82,12 @@ All notable changes to this project will be documented in this file.
   An OP node without both children or with a name, a VAR node without a
   name or with children, and an unknown node type now raise
   `ValueError` immediately (#58)
-- `_size_2_satisfactions` switched from `functools.cache` to
-  `functools.lru_cache(maxsize=8192)` to bound memory in long-running
-  consumers (notebooks, batch jobs, server processes); 8192 is plenty
-  for the 4694-equation corpus (#58)
+- `Equation` remembers the small magmas it holds in, instead of an
+  unbounded `functools.cache` keyed by the equation. The memory is
+  released with the equation, and lookups no longer hash its terms (#58)
+- `DecisionProcedure.evaluate` scores large matrices on all cores. The
+  full matrix takes minutes instead of hours, so the `slow` accuracy
+  tests can be run
 - `PredictionResult.phase` is validated against the known phases in
   `__post_init__`. A typo like
   `"P6-defualt"` fails fast at construction time rather than slipping

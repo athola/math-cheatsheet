@@ -5,8 +5,8 @@ checked against the full implication matrix. Built for the
 [SAIR Mathematics Distillation Challenge][sair-challenge],
 using Lean 4, TLA+, Rust, and Python.
 
-**99.30% agreement** with the full 22M implication matrix
-(4,694 equations, 22,033,636 pairs), or 99.17% without the
+**99.98% agreement** with the full 22M implication matrix
+(4,694 equations, 22,033,636 pairs), with or without the
 precomputed labels ([details](#status)) | 10,229 bytes of 10,240 limit
 | current version: `0.2.2` ([CHANGELOG](CHANGELOG.md))
 
@@ -51,8 +51,8 @@ counterexamples.
 
 | Metric                  | Value         |
 |-------------------------|---------------|
-| Decision procedure, with oracle labels | 99.30% (all 22,033,636 pairs) |
-| Decision procedure, without oracle labels | 99.17% (all 22,033,636 pairs) |
+| Decision procedure, with oracle labels | 99.983% (all 22,033,636 pairs) |
+| Decision procedure, without oracle labels | 99.982% (all 22,033,636 pairs) |
 | Cheatsheet size         | 10,229 / 10,240 bytes |
 | Competition submission  | 9,933 bytes (`competition-v1.txt`) |
 | Equations covered       | 4,694         |
@@ -71,8 +71,8 @@ python scripts/competition_sim.py --n 50000 --out /tmp/sim.json
 python scripts/competition_sim.py --n 50000 --out /tmp/sim.json --no-oracle-labels
 ```
 
-The full runs gave no false TRUE. All errors (154,143 with labels,
-183,782 without) are implications the procedure could not prove and
+The full runs gave no false TRUE. All errors (3,708 with labels,
+3,984 without) are implications the procedure could not prove and
 answered FALSE by default. The CI accuracy gate scores the procedure
 without labels.
 
@@ -191,12 +191,17 @@ decides:
 P2 and P5a use the oracle labels. P4 and P6 are guesses; every other
 phase rests on a proof, a witness magma or the matrix.
 
-P5d derives short consequences of every law once, by overlapping the law
-with itself, and chains them through the other laws. It uses nothing
-from the matrix. For the full list it takes about 20 seconds on 16 cores
-the first time a pair needs it.
+P5d derives consequences of every law once, by overlapping the law with
+itself, uses them to simplify both sides of each target, and chains the
+results through the other laws. It uses nothing from the matrix. For the
+full list this takes about four minutes of CPU time, or about 30 seconds
+on 16 cores. The result is stored in `~/.cache/math-cheatsheet` (or under
+`$XDG_CACHE_HOME`), so later runs load it in a fraction of a second. A
+change to the laws or the prover starts over; the files are safe to
+delete.
 
-Evaluate against the full matrix: `python src/decision_procedure.py`
+Evaluate against the full matrix (about three minutes on 16 cores):
+`python src/decision_procedure.py`
 Analyze errors: `python scripts/analyze_errors.py`
 Batch competition scoring: `python src/competition_evaluator.py`
 

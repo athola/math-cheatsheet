@@ -1,9 +1,9 @@
 """Prove implications between laws by bounded equational completion.
 
 Each law is saturated on its own: overlapping it with its consequences gives new
-consequences (critical pairs, as in Knuth-Bendix completion), and those that are
-short enough are looked up in the list of laws. Chaining the results gives every
-implication that has a proof through laws in the list.
+consequences (critical pairs, as in Knuth-Bendix completion). A law in the list
+follows if it is one of them, or if they simplify both of its sides to the same
+term. Chaining the results adds the proofs that go through other laws in the list.
 
 Every step is a sound equational inference, so a reported implication holds in
 all magmas. The search is bounded, so a missing one may still hold. The bounds
@@ -15,11 +15,10 @@ which is too slow with :class:`term.Term`.
 
 from __future__ import annotations
 
-import functools
 import heapq
 import itertools
 import os
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from typing import Final
@@ -36,15 +35,17 @@ type _Substitution = dict[int, _Term]
 # a rewrite is allowed only when it makes the term smaller.
 type _Rule = tuple[_Term, _Term, bool]
 
-# Instances and lemmas are looked up among laws of at most this many operations,
-# which is the size of the ETP list.
+# Lemmas are looked up among laws of at most this many operations, which is the
+# size of the ETP list.
 _MAX_LISTED_OPS: Final = 4
 # Bounds of the search for one law. Raising them proves more and takes longer.
-_MAX_LEMMA_OPS: Final = 8
-_MAX_ACTIVE: Final = 8
-_MAX_CANDIDATES: Final = 500
+_MAX_LEMMA_OPS: Final = 9
+_MAX_ACTIVE: Final = 16
+_MAX_CANDIDATES: Final = 1500
 
 _RENAME_OFFSET: Final = 1000
+# Rewriting makes terms smaller, so it ends long before this unless there is a bug.
+_MAX_REWRITES: Final = 1000
 # Below this many laws, starting worker processes costs more than it saves.
 _PARALLEL_FROM: Final = 200
 
@@ -56,12 +57,9 @@ def _size(t: _Term) -> int:
     return 0 if isinstance(t, int) else 1 + _size(t[0]) + _size(t[1])
 
 
-def _variables(t: _Term) -> Iterator[int]:
-    if isinstance(t, int):
-        yield t
-    else:
-        yield from _variables(t[0])
-        yield from _variables(t[1])
+def _variables(t: _Term) -> list[int]:
+    """The variables from left to right, once per occurrence."""
+    return [t] if isinstance(t, int) else _variables(t[0]) + _variables(t[1])
 
 
 def _rename(t: _Term, names: dict[int, int]) -> _Term:
@@ -144,7 +142,10 @@ def _greater(a: _Term, b: _Term) -> bool:
     if isinstance(a, int):
         return False
     size_a, size_b = _size(a), _size(b)
-    if size_a < size_b or Counter(_variables(b)) - Counter(_variables(a)):
+    if size_a < size_b:
+        return False
+    in_a, in_b = _variables(a), _variables(b)
+    if any(in_b.count(v) > in_a.count(v) for v in set(in_b)):
         return False
     if size_a > size_b:
         return True
@@ -153,24 +154,77 @@ def _greater(a: _Term, b: _Term) -> bool:
     return _greater(a[0], b[0]) if a[0] != b[0] else _greater(a[1], b[1])
 
 
-def _rewrite_root(t: _Term, rules: Sequence[_Rule]) -> _Term | None:
-    for left, right, oriented in rules:
-        s: _Substitution = {}
-        if _match(left, t, s) and (oriented or all(v in s for v in _variables(right))):
+def _smaller_ground(a: _Term, b: _Term) -> bool:
+    """The same ordering with variables read as constants 0 < 1 < ..., where it is total."""
+    size_a, size_b = _size(a), _size(b)
+    if size_a != size_b:
+        return size_a < size_b
+    if isinstance(a, int) or isinstance(b, int):
+        return isinstance(a, int) and isinstance(b, int) and a < b
+    return _smaller_ground(a[0], b[0]) if a[0] != b[0] else _smaller_ground(a[1], b[1])
+
+
+class _Rewriter:
+    """Rewrites terms to normal form, remembering the results.
+
+    With ``ground``, variables count as constants. That suits a fixed target: every
+    pair of terms is then comparable, so rules without an orientation apply too.
+    """
+
+    def __init__(self, rules: Iterable[_Rule] = (), ground: bool = False):
+        self._ground = ground
+        # Rules that can match, by whether each factor of the term is a variable.
+        self._rules: dict[tuple[bool, bool], list[_Rule]] = {
+            (left, right): [] for left in (False, True) for right in (False, True)
+        }
+        self._normal: dict[_Term, _Term] = {}
+        self.extend(rules)
+
+    def extend(self, rules: Iterable[_Rule]) -> None:
+        self._normal.clear()
+        for rule in rules:
+            left, right, _ = rule
+            if isinstance(left, int):
+                continue
+            if not self._ground and not set(_variables(right)) <= set(_variables(left)):
+                continue  # Nothing says what the new variable should become.
+            for shape, matching in self._rules.items():
+                if all(isinstance(part, int) or not leaf for part, leaf in zip(left, shape)):
+                    matching.append(rule)
+
+    def normalize(self, t: _Term) -> _Term:
+        if isinstance(t, int):
+            return t
+        known = self._normal.get(t)
+        if known is not None:
+            return known
+        result: _Term = t
+        for _ in range(_MAX_REWRITES):
+            if isinstance(result, int):
+                break
+            result = (self.normalize(result[0]), self.normalize(result[1]))
+            rewritten = self._rewrite_root(result)
+            if rewritten is None:
+                break
+            result = rewritten
+        else:
+            raise RuntimeError(f"Rewriting {t!r} does not terminate")
+        self._normal[t] = result
+        return result
+
+    def _rewrite_root(self, t: tuple[_Term, _Term]) -> _Term | None:
+        for left, right, oriented in self._rules[isinstance(t[0], int), isinstance(t[1], int)]:
+            s: _Substitution = {}
+            if not _match(left, t, s):
+                continue
+            if self._ground:
+                # The law holds for every value of a variable that only occurs
+                # on the right, so take the smallest one.
+                s = defaultdict(int, s)
             result = _substitute(right, s)
-            if oriented or _greater(t, result):
+            if oriented or (_smaller_ground(result, t) if self._ground else _greater(t, result)):
                 return result
-    return None
-
-
-def _normalize(t: _Term, rules: Sequence[_Rule]) -> _Term:
-    while not isinstance(t, int):
-        t = (_normalize(t[0], rules), _normalize(t[1], rules))
-        result = _rewrite_root(t, rules)
-        if result is None:
-            break
-        t = result
-    return t
+        return None
 
 
 def _orient(lhs: _Term, rhs: _Term) -> list[_Rule]:
@@ -211,13 +265,17 @@ def _critical_pairs(rules: Sequence[_Rule], targets: Sequence[_Rule]) -> Iterato
 # --- Consequences of one law ---
 
 
-def _saturate(law: _Law) -> set[_Law] | None:
-    """Short consequences of ``law``, or ``None`` if it implies ``x = y``."""
+def _saturate(law: _Law) -> tuple[set[_Law], list[_Rule]] | None:
+    """Short consequences of ``law`` and the rewrite rules found.
+
+    ``None`` means that ``law`` implies ``x = y``, and so every law.
+    """
     short: set[_Law] = set()
     seen: set[_Law] = set()
     queue: list[tuple[int, int, _Law]] = []
     active: list[list[_Rule]] = []
-    rules: list[_Rule] = []
+    rewriter = _Rewriter()
+    normalize = rewriter.normalize
 
     def record(lhs: _Term, rhs: _Term) -> _Law:
         found = _canonical(lhs, rhs)
@@ -231,7 +289,7 @@ def _saturate(law: _Law) -> set[_Law] | None:
         # The unsimplified form counts too: it may be in the list when the
         # simplified one is not.
         record(lhs, rhs)
-        lhs, rhs = _normalize(lhs, rules), _normalize(rhs, rules)
+        lhs, rhs = normalize(lhs), normalize(rhs)
         size = _size(lhs) + _size(rhs)
         if lhs == rhs or size > _MAX_LEMMA_OPS:
             return
@@ -244,7 +302,7 @@ def _saturate(law: _Law) -> set[_Law] | None:
     candidates = 0
     while queue and len(active) < _MAX_ACTIVE and candidates < _MAX_CANDIDATES:
         lhs, rhs = heapq.heappop(queue)[2]
-        lhs, rhs = _normalize(lhs, rules), _normalize(rhs, rules)
+        lhs, rhs = normalize(lhs), normalize(rhs)
         if lhs == rhs:
             continue
         lhs, rhs = record(lhs, rhs)
@@ -252,7 +310,7 @@ def _saturate(law: _Law) -> set[_Law] | None:
             return None
         new = _orient(lhs, rhs)
         active.append(new)
-        rules += [rule for rule in new if not isinstance(rule[0], int)]
+        rewriter.extend(new)
         pairs = itertools.chain(
             *(_critical_pairs(new, other) for other in active),
             *(_critical_pairs(other, new) for other in active[:-1]),
@@ -260,61 +318,7 @@ def _saturate(law: _Law) -> set[_Law] | None:
         for pair in itertools.islice(pairs, _MAX_CANDIDATES - candidates):
             candidates += 1
             add(*pair)
-    return short
-
-
-@functools.cache
-def _shapes(ops: int) -> list[_Term]:
-    """All terms with ``ops`` operations, with every leaf set to 0."""
-    if ops == 0:
-        return [0]
-    return [
-        (left, right) for k in range(ops) for left in _shapes(k) for right in _shapes(ops - 1 - k)
-    ]
-
-
-@functools.cache
-def _identifications(leaves: int) -> list[tuple[int, ...]]:
-    """All ways to name ``leaves`` leaves, up to renaming."""
-    if leaves == 0:
-        return [()]
-    return [
-        (*names, name)
-        for names in _identifications(leaves - 1)
-        for name in range(max(names, default=-1) + 2)
-    ]
-
-
-def _fill(shape: _Term, names: Iterator[int]) -> _Term:
-    if isinstance(shape, int):
-        return next(names)
-    left = _fill(shape[0], names)
-    return left, _fill(shape[1], names)
-
-
-def _instances(law: _Law) -> Iterator[_Law]:
-    """Substitution instances of ``law`` with at most ``_MAX_LISTED_OPS`` operations."""
-    lhs, rhs = law
-    uses = Counter((*_variables(lhs), *_variables(rhs)))
-
-    def choose(variables: tuple[int, ...], room: int) -> Iterator[tuple[_Term, ...]]:
-        if not variables:
-            yield ()
-            return
-        cost = uses[variables[0]]
-        for ops in range(room // cost + 1):
-            for rest in choose(variables[1:], room - ops * cost):
-                for shape in _shapes(ops):
-                    yield shape, *rest
-
-    variables = tuple(uses)
-    for shapes in choose(variables, _MAX_LISTED_OPS - _size(lhs) - _size(rhs)):
-        for names in _identifications(sum(_size(shape) + 1 for shape in shapes)):
-            leaf = iter(names)
-            s = {v: _fill(shape, leaf) for v, shape in zip(variables, shapes)}
-            instance = _substitute(lhs, s), _substitute(rhs, s)
-            if instance[0] != instance[1]:
-                yield _canonical(*instance)
+    return short, [rule for new in active for rule in new]
 
 
 # --- The whole list ---
@@ -322,13 +326,13 @@ def _instances(law: _Law) -> Iterator[_Law]:
 
 def _listed_consequences(law: _Law, listed: frozenset[_Law]) -> list[_Law] | None:
     """Laws in ``listed`` that ``law`` implies directly, or ``None`` for all of them."""
-    lemmas = _saturate(law)
-    if lemmas is None:
+    saturated = _saturate(law)
+    if saturated is None:
         return None
-    # A listed lemma contributes its own instances when the results are chained.
-    unlisted = [lemma for lemma in lemmas if lemma not in listed]
-    found = lemmas.union(*map(_instances, (law, *unlisted)))
-    return sorted(found & listed, key=repr)
+    lemmas, rules = saturated
+    normalize = _Rewriter(rules, ground=True).normalize
+    joined = {target for target in listed if normalize(target[0]) == normalize(target[1])}
+    return sorted(lemmas & listed | joined, key=repr)
 
 
 def _worker_init(listed: frozenset[_Law]) -> None:
@@ -356,7 +360,7 @@ def provable_implications(laws: Sequence[tuple[Term, Term]]) -> np.ndarray:
     """Return a boolean matrix: entry ``[h, t]`` is True if ``h`` provably implies ``t``.
 
     ``False`` means that no proof was found, not that the implication fails.
-    The full ETP list takes about two minutes of CPU time, spread over all cores.
+    The full ETP list takes about four minutes of CPU time, spread over all cores.
     """
     converted: list[_Law] = []
     for lhs, rhs in laws:

@@ -22,14 +22,15 @@ they run last so that they never override a proof.
 from __future__ import annotations
 
 import logging
+import os
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Final, Literal, get_args
 
 import numpy as np
 
-from completion import provable_implications
 from equation_analyzer import (
     Equation,
     ImplicationVerdict,
@@ -37,8 +38,12 @@ from equation_analyzer import (
 )
 from etp_equations import ETPEquations
 from implication_oracle import ImplicationOracle
+from proof_cache import load_or_prove
 
 logger = logging.getLogger(__name__)
+
+# Below this many equations, starting worker processes costs more than it saves.
+_PARALLEL_FROM: Final = 200
 
 
 # The closed set of phase labels (#53). P5b and P5c carry the analyzer phase in
@@ -90,6 +95,7 @@ class DecisionProcedure:
     ):
         self.equations = equations
         self.oracle = oracle
+        self._structures: dict[int, Equation] = {}
         # Ground truth, when an oracle is available
         self._collapse_ids: frozenset[int] = frozenset(
             eq_id for eq_id in equations.ids() if oracle is not None and oracle.is_collapse(eq_id)
@@ -184,9 +190,16 @@ class DecisionProcedure:
             )
         return None
 
+    def _structure(self, eq_id: int) -> Equation:
+        """The analyzer's form of an equation, kept because it remembers its models."""
+        structure = self._structures.get(eq_id)
+        if structure is None:
+            equation = self.equations[eq_id]
+            structure = self._structures[eq_id] = Equation(equation.lhs, equation.rhs)
+        return structure
+
     def _phase_5bc_structural(self, h_id: int, t_id: int) -> PredictionResult | None:
-        h, t = self.equations[h_id], self.equations[t_id]
-        result = analyze_implication(Equation(h.lhs, h.rhs), Equation(t.lhs, t.rhs))
+        result = analyze_implication(self._structure(h_id), self._structure(t_id))
         if result.verdict is ImplicationVerdict.UNKNOWN:
             return None
         if result.verdict is ImplicationVerdict.TRUE:
@@ -197,7 +210,7 @@ class DecisionProcedure:
     def _provable(self) -> np.ndarray:
         """``[h, t]`` by position in ``ids()``; built the first time it is needed."""
         laws = [self.equations[eq_id] for eq_id in self.equations.ids()]
-        return provable_implications([(law.lhs, law.rhs) for law in laws])
+        return load_or_prove([(law.lhs, law.rhs) for law in laws])
 
     @cached_property
     def _position(self) -> dict[int, int]:
@@ -215,12 +228,34 @@ class DecisionProcedure:
         return self.predict(h_id, t_id).prediction
 
     def evaluate(self) -> dict[str, object]:
-        """Evaluate against the oracle's full matrix."""
+        """Evaluate against the oracle's full matrix, on all cores when it is large."""
         if not self.oracle:
             raise ValueError("Need oracle for evaluation")
 
-        result: dict[str, object] = self.oracle.accuracy_of(self.predict_bool)
-        return result
+        ids = self.equations.ids()
+        if len(ids) < _PARALLEL_FROM:
+            return self.oracle.accuracy_of(self.predict_bool)
+
+        self._provable  # Computed once here instead of once in every worker.
+        with ProcessPoolExecutor(
+            max_workers=os.cpu_count(), initializer=_worker_init, initargs=(self,)
+        ) as pool:
+            rows = dict(zip(ids, pool.map(_worker_row, ids, chunksize=8)))
+        return self.oracle.accuracy_of(lambda h_id, t_id: rows[h_id][self._position[t_id]])
+
+
+def _worker_init(procedure: DecisionProcedure) -> None:
+    global _worker_procedure
+    _worker_procedure = procedure
+
+
+_worker_procedure: DecisionProcedure
+
+
+def _worker_row(h_id: int) -> list[bool]:
+    return [
+        _worker_procedure.predict_bool(h_id, t_id) for t_id in _worker_procedure.equations.ids()
+    ]
 
 
 if __name__ == "__main__":

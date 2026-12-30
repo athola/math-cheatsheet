@@ -713,8 +713,6 @@ class TestFrozenAnalysisRecords:
 
     @pytest.mark.unit
     def test_size_2_magma_table_is_tuple_of_tuples(self):
-        # ALL_SIZE_2_MAGMAS is the cache-key surface for _size_2_satisfactions;
-        # the table must be hashable for the lru_cache to function.
         m = ALL_SIZE_2_MAGMAS[0]
         assert isinstance(m.table, tuple)
         assert all(isinstance(row, tuple) for row in m.table)

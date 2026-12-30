@@ -13,6 +13,7 @@ from unittest import mock
 
 import pytest
 
+import decision_procedure
 from decision_procedure import DecisionProcedure, PredictionResult
 from equation_analyzer import AnalysisResult, ImplicationVerdict
 from etp_equations import ETPEquations
@@ -127,10 +128,9 @@ class TestPhase3TautologyHypothesis:
 
 
 class TestPhase4NewVariables:
-    # Commutativity => z*(x*y) = z*(y*x) holds, but no proof phase finds it and
-    # no magma refutes it.
+    # This implication fails, but in none of the magmas that are tried.
     def test_undecided_target_with_new_variable_defaults_to_false(self, make_procedure):
-        proc = make_procedure("x ◇ y = y ◇ x", "z ◇ (x ◇ y) = z ◇ (y ◇ x)")
+        proc = make_procedure("x = x ◇ (x ◇ y)", "x ◇ y = x ◇ z")
         result = proc.predict(1, 2)
         assert (result.prediction, result.phase) == (False, "P4-new-vars")
         assert "z" in result.reason
@@ -343,6 +343,18 @@ class TestEvaluate:
         result = proc.evaluate()
         assert result["accuracy"] > 0.0
 
+    def test_parallel_evaluation_gives_the_same_metrics(
+        self, proc: DecisionProcedure, monkeypatch: pytest.MonkeyPatch
+    ):
+        serial = proc.evaluate()
+        assert 0 < serial["tp"] < serial["total"]
+        monkeypatch.setattr(decision_procedure, "_PARALLEL_FROM", 1)
+        with mock.patch.object(
+            decision_procedure, "ProcessPoolExecutor", wraps=decision_procedure.ProcessPoolExecutor
+        ) as pool:
+            assert proc.evaluate() == serial
+        pool.assert_called_once()
+
 
 class TestPhaseEquivClass:
     """Test the equivalence class phase (P5a) in the decision procedure."""
@@ -437,17 +449,24 @@ class TestFullMatrixAccuracy:
         oracle = ImplicationOracle(csv_path)
         return DecisionProcedure(eqs, oracle)
 
-    def test_accuracy_at_least_90_percent(self, full_proc: DecisionProcedure):
+    @pytest.fixture(scope="class")
+    def result(self, full_proc: DecisionProcedure) -> dict[str, object]:
+        return full_proc.evaluate()
+
+    def test_accuracy_at_least_90_percent(self, result: dict[str, object]):
         """FR-003 requirement: accuracy >= 90% on the full 22M matrix."""
-        result = full_proc.evaluate()
         accuracy = result["accuracy"]
         assert accuracy >= 0.90, f"Accuracy {accuracy:.4f} is below 90% threshold"
 
-    def test_accuracy_at_least_98_percent(self, full_proc: DecisionProcedure):
+    def test_accuracy_at_least_98_percent(self, result: dict[str, object]):
         """The threshold of the CI accuracy gate, on every pair."""
-        result = full_proc.evaluate()
         accuracy = result["accuracy"]
         assert accuracy >= 0.98, f"Accuracy {accuracy:.4f} is below 98%"
+
+    def test_every_pair_is_scored_and_no_true_is_wrong(self, result: dict[str, object]):
+        """TRUE is only answered with a proof, so one false positive is a bug."""
+        print(result)
+        assert (result["total"], result["fp"]) == (4694**2, 0)
 
 
 @pytest.mark.slow

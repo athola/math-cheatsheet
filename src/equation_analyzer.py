@@ -21,12 +21,12 @@ and Birkhoff's completeness theorem for equational logic.
 
 from __future__ import annotations
 
-import functools
 import itertools
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
+from functools import cached_property
 from typing import Literal
 
 from cayley import freeze_table
@@ -84,6 +84,16 @@ class Equation:
             if self.lhs.evaluate(table, assignment) != self.rhs.evaluate(table, assignment):
                 return False
         return True
+
+    @cached_property
+    def canonical_models(self) -> frozenset[int]:
+        """Indices of ``CANONICAL_MAGMAS`` in which this equation holds."""
+        return frozenset(i for i, magma in enumerate(CANONICAL_MAGMAS) if magma.satisfies(self))
+
+    @cached_property
+    def size_2_models(self) -> frozenset[int]:
+        """Indices of ``ALL_SIZE_2_MAGMAS`` in which this equation holds."""
+        return frozenset(i for i, magma in enumerate(ALL_SIZE_2_MAGMAS) if magma.satisfies(self))
 
     def __str__(self) -> str:
         return f"{self.lhs} = {self.rhs}"
@@ -179,26 +189,6 @@ ALL_SIZE_2_MAGMAS: tuple[CounterexampleMagma, ...] = tuple(
 )
 
 
-# Bounded so long-running consumers cannot grow it without limit (#58); 8192
-# covers the 4694-equation corpus.
-@functools.lru_cache(maxsize=8192)
-def _size_2_satisfactions(eq: Equation) -> frozenset[int]:
-    """Indices of ``ALL_SIZE_2_MAGMAS`` that satisfy ``eq``.
-
-    Cached per equation, so a full-corpus run evaluates each equation against
-    the 16 magmas once instead of once per pair.
-    """
-    return frozenset(
-        i for i, magma in enumerate(ALL_SIZE_2_MAGMAS) if eq.holds_in(magma.table, magma.size)
-    )
-
-
-@functools.lru_cache(maxsize=8192)
-def _canonical_satisfactions(eq: Equation) -> frozenset[int]:
-    """Indices of ``CANONICAL_MAGMAS`` that satisfy ``eq``, cached like the above."""
-    return frozenset(i for i, magma in enumerate(CANONICAL_MAGMAS) if magma.satisfies(eq))
-
-
 # --- Analysis Functions ---
 
 
@@ -263,7 +253,7 @@ def analyze_implication(h: Equation, t: Equation) -> AnalysisResult:
         )
 
     # Phase 4: Counterexample testing (canonical magmas)
-    witnesses = _canonical_satisfactions(h) - _canonical_satisfactions(t)
+    witnesses = h.canonical_models - t.canonical_models
     if witnesses:
         magma = CANONICAL_MAGMAS[min(witnesses)]
         return AnalysisResult(
@@ -271,7 +261,7 @@ def analyze_implication(h: Equation, t: Equation) -> AnalysisResult:
         )
 
     # Phase 4b: Exhaustive 2-element search
-    witnesses = _size_2_satisfactions(h) - _size_2_satisfactions(t)
+    witnesses = h.size_2_models - t.size_2_models
     if witnesses:
         magma = ALL_SIZE_2_MAGMAS[min(witnesses)]  # deterministic: smallest index
         return AnalysisResult(
