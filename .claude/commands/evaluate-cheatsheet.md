@@ -8,7 +8,7 @@ Run a live evaluation of `cheatsheet/competition-v1.txt` by sending equation pai
 
 ## Instructions
 
-1. Check that `ANTHROPIC_API_KEY` is set (or use the current session's API access)
+1. Check that Claude Code is signed in: `claude auth status`
 2. Generate $SAMPLE_SIZE (default: 20) random equation pairs from the 22M implication matrix
 3. For each pair, construct the competition prompt with the cheatsheet injected
 4. Send to Claude and parse the VERDICT line
@@ -21,14 +21,17 @@ Run a live evaluation of `cheatsheet/competition-v1.txt` by sending equation pai
 
 ## Execution
 
-Run this evaluation by reading the cheatsheet, generating problems from the implication oracle, then using the Anthropic SDK (or the Bash tool with `curl`) to call the API for each problem.
+Run this evaluation by reading the cheatsheet, generating problems from the implication oracle, then asking Claude about each problem.
 
 Use `src/llm_evaluator.py` — run it with:
 ```bash
-PYTHONPATH=src ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY venv/bin/python src/llm_evaluator.py --sample $ARGUMENTS
+PYTHONPATH=src venv/bin/python src/llm_evaluator.py --sample $ARGUMENTS
 ```
 
-If no API key is available, fall back to the **programmatic evaluation** using the cheatsheet harness:
+This counts against the plan of the signed-in account. Add `--backend api` to use
+`ANTHROPIC_API_KEY` instead.
+
+If neither is available, fall back to the **programmatic evaluation** using the cheatsheet harness:
 ```bash
 PYTHONPATH=. uv run python -m src.cheatsheet_harness accuracy cheatsheet/final.txt
 ```

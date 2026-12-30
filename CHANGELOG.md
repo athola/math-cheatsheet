@@ -63,6 +63,13 @@ All notable changes to this project will be documented in this file.
   slowing the corpus (#59)
 
 ### Changed
+- `llm_evaluator` uses Claude Opus 5.6 by default, because the old default
+  model was retired. It runs on the Claude account that Claude Code is signed
+  in to, so no API key is needed. **To keep using `ANTHROPIC_API_KEY`, add
+  `--backend api`** (`backend="api"` in Python). Cached answers from before
+  are not reused
+- Replies that are cut off or refused no longer count as answers, and the
+  reply limit rose from 1,024 to 16,000 tokens to leave room for thinking
 - All dependencies updated. Minimum versions now match what is tested,
   because `pip` ignores `uv.lock`. New majors: `anthropic` 2, `openai` 3,
   `mypy` 2, PyO3 0.30, Lean and mathlib 4.37.1, and v7 of the checkout and

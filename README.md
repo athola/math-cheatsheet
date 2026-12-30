@@ -203,6 +203,11 @@ delete.
 Evaluate against the full matrix (about three minutes on 16 cores):
 `python src/decision_procedure.py`
 Analyze errors: `python scripts/analyze_errors.py`
+Test Claude with the cheatsheet on 60 sampled pairs:
+`python src/llm_evaluator.py --sample 60`. This runs on the Claude account that
+Claude Code is signed in to (`claude auth login`) and counts against its plan.
+Add `--backend api` to use `ANTHROPIC_API_KEY` instead (needs the `llm` extra).
+
 Batch competition scoring: `python src/competition_evaluator.py`
 
 ## Project Structure
@@ -221,7 +226,8 @@ math-cheatsheet/
 │   ├── counterexample_generator.py # Exhaustive magma search
 │   ├── lean_bridge.py         # Python → Lean 4 counterexample emitter
 │   ├── lean_coverage.py       # Lean proof coverage dashboard
-│   ├── llm_evaluator.py       # Claude API evaluation (with caching)
+│   ├── llm_evaluator.py       # Claude reads the cheatsheet (with caching)
+│   ├── claude_account.py      # Runs it on the signed-in Claude account
 │   └── cheatsheet_harness.py  # 5-angle validation
 ├── rust/                 # Rust PyO3 extension (magma_core)
 ├── lean/                 # Lean 4 formal proofs

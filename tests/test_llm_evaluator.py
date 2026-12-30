@@ -13,13 +13,25 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import llm_evaluator
+from claude_account import ClaudeAccountError
 from config import EVAL_CACHE_VERSION
 from llm_evaluator import (
+    DEFAULT_MODEL,
     EvalCache,
     compute_cache_key,
     load_cheatsheet,
     parse_verdict,
 )
+
+
+@pytest.fixture(autouse=True)
+def no_real_account(monkeypatch):
+    """Keep these tests off a developer's signed-in Claude account."""
+
+    def refuse():
+        raise AssertionError("a test tried to use the real Claude account")
+
+    monkeypatch.setattr(llm_evaluator, "ClaudeAccountClient", refuse)
 
 
 class TestParseVerdict:
@@ -126,14 +138,14 @@ class TestEvaluateWithLLMEnvironmentErrors:
         monkeypatch.setattr(llm_evaluator, "anthropic", object())
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         with pytest.raises(EnvironmentError, match="ANTHROPIC_API_KEY"):
-            llm_evaluator.evaluate_with_llm(self._make_problems(), "cheatsheet", client=None)
+            llm_evaluator.evaluate_with_llm(self._make_problems(), "cheatsheet", backend="api")
 
     def test_placeholder_api_key_raises_environment_error(self, monkeypatch):
         """A literal-placeholder ``your_*`` key must be rejected too."""
         monkeypatch.setattr(llm_evaluator, "anthropic", object())
         monkeypatch.setenv("ANTHROPIC_API_KEY", "your_key_here")
         with pytest.raises(EnvironmentError, match="ANTHROPIC_API_KEY"):
-            llm_evaluator.evaluate_with_llm(self._make_problems(), "cheatsheet", client=None)
+            llm_evaluator.evaluate_with_llm(self._make_problems(), "cheatsheet", backend="api")
 
     def test_missing_anthropic_module_raises_environment_error(self, monkeypatch):
         """Without the anthropic SDK installed, library users get an exception."""
@@ -142,7 +154,7 @@ class TestEvaluateWithLLMEnvironmentErrors:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
         monkeypatch.setattr(llm_evaluator, "anthropic", None)
         with pytest.raises(EnvironmentError, match="anthropic"):
-            llm_evaluator.evaluate_with_llm(self._make_problems(), "cheatsheet", client=None)
+            llm_evaluator.evaluate_with_llm(self._make_problems(), "cheatsheet", backend="api")
 
 
 class TestParseVerdictWarnings:
@@ -236,6 +248,19 @@ class TestComputeCacheKey:
         assert compute_cache_key("cs", "a", "b", model="m1") != compute_cache_key(
             "cs", "a", "b", model="m2"
         )
+
+    def test_backend_changes_key(self):
+        """Claude Code adds its own note to the prompt, the API does not."""
+        keys = {
+            compute_cache_key("cs", "eq1", "eq2", model="m", backend=backend)
+            for backend in ("account", "api")
+        }
+        assert len(keys) == 2
+
+    def test_effort_changes_key(self, monkeypatch):
+        before = compute_cache_key("cs", "eq1", "eq2", model="m")
+        monkeypatch.setattr(llm_evaluator, "EFFORT", "low")
+        assert compute_cache_key("cs", "eq1", "eq2", model="m") != before
 
     def test_prompt_template_changes_key(self, monkeypatch):
         """Editing the prompt must not reuse answers to the old prompt."""
@@ -420,7 +445,8 @@ class TestEvaluateWithLLMCaching:
     def _make_mock_response(self, text: str, input_tokens: int = 100, output_tokens: int = 50):
         """Create a mock Anthropic API response."""
         mock_resp = MagicMock()
-        mock_resp.content = [MagicMock(text=text)]
+        mock_resp.content = [SimpleNamespace(type="text", text=text)]
+        mock_resp.stop_reason = "end_turn"
         mock_resp.usage = MagicMock(input_tokens=input_tokens, output_tokens=output_tokens)
         return mock_resp
 
@@ -475,14 +501,14 @@ class TestEvaluateWithLLMCaching:
             cheatsheet,
             problems[0]["equation_1"],
             problems[0]["equation_2"],
-            model="claude-sonnet-4-20250514",
+            model=DEFAULT_MODEL,
         )
         cache.put(
             key,
             {
                 "predicted": True,
                 "response_text": "VERDICT: TRUE\nREASONING: cached",
-                "model": "claude-sonnet-4-20250514",
+                "model": DEFAULT_MODEL,
                 "timestamp": "2026-04-09T00:00:00",
                 "input_tokens": 100,
                 "output_tokens": 50,
@@ -556,14 +582,14 @@ class TestEvaluateWithLLMCaching:
             cheatsheet,
             problems[0]["equation_1"],
             problems[0]["equation_2"],
-            model="claude-sonnet-4-20250514",
+            model=DEFAULT_MODEL,
         )
         cache.put(
             key,
             {
                 "predicted": True,
                 "response_text": "VERDICT: TRUE\nREASONING: cached",
-                "model": "claude-sonnet-4-20250514",
+                "model": DEFAULT_MODEL,
                 "timestamp": "2026-04-09T00:00:00",
                 "input_tokens": 100,
                 "output_tokens": 50,
@@ -731,6 +757,74 @@ class TestEvaluateWithLLMAPIErrors:
                 llm_evaluator.evaluate_with_llm(self._make_problems(), "cs", client=client)
 
 
+class TestReplies:
+    """What counts as an answer."""
+
+    PROBLEM = {"id": 1, "equation_1": "x = y", "equation_2": "x = x", "answer": True}
+
+    def _evaluate(self, monkeypatch, content, stop_reason="end_turn", cache=None):
+        monkeypatch.setattr(llm_evaluator.time, "sleep", lambda _s: None)
+        client = MagicMock()
+        client.messages.create.return_value = SimpleNamespace(
+            content=content,
+            stop_reason=stop_reason,
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+        )
+        result = llm_evaluator.evaluate_with_llm([self.PROBLEM], "cs", cache=cache, client=client)
+        return result, client.messages.create.call_args.kwargs
+
+    def test_thinking_before_the_answer_is_skipped(self, monkeypatch):
+        content = [
+            SimpleNamespace(type="thinking", thinking="VERDICT: FALSE"),
+            SimpleNamespace(type="text", text="VERDICT: TRUE"),
+        ]
+        result, _ = self._evaluate(monkeypatch, content)
+        assert result["results"][0]["predicted"] is True
+
+    @pytest.mark.parametrize("stop_reason", ["max_tokens", "refusal"])
+    def test_unfinished_reply_is_not_an_answer(self, monkeypatch, tmp_path, stop_reason, caplog):
+        """A cut-off reply can hold a verdict that the rest would have changed."""
+        cache = EvalCache(tmp_path / "cache.json")
+        content = [SimpleNamespace(type="text", text="VERDICT: TRUE")]
+        result, _ = self._evaluate(monkeypatch, content, stop_reason, cache)
+        assert (result["total"], result["unparseable"]) == (0, 1)
+        assert cache._entries == {}
+        assert stop_reason in caplog.text
+
+    def test_request_leaves_room_for_thinking(self, monkeypatch):
+        """Thinking counts towards max_tokens, so 1024 cut answers off."""
+        content = [SimpleNamespace(type="text", text="VERDICT: TRUE")]
+        _, request = self._evaluate(monkeypatch, content)
+        assert request["model"] == DEFAULT_MODEL
+        assert request["max_tokens"] >= 16000
+        assert request["output_config"] == {"effort": llm_evaluator.EFFORT}
+
+
+class TestBackend:
+    """Who runs, and pays for, the questions."""
+
+    PROBLEM = TestReplies.PROBLEM
+
+    def test_account_is_the_default_even_with_a_key(self, monkeypatch):
+        client = MagicMock()
+        client.messages.create.side_effect = ClaudeAccountError("limit reached", transient=True)
+        monkeypatch.setattr(llm_evaluator, "ClaudeAccountClient", lambda: client)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+        result = llm_evaluator.evaluate_with_llm([self.PROBLEM], "cs")
+        assert result["backend"] == "account"
+        assert result["api_errors"] == 1
+
+    def test_lasting_account_error_ends_the_run(self):
+        client = MagicMock()
+        client.messages.create.side_effect = ClaudeAccountError("no such model", transient=False)
+        with pytest.raises(ClaudeAccountError):
+            llm_evaluator.evaluate_with_llm([self.PROBLEM], "cs", client=client)
+
+    def test_unknown_backend_is_rejected(self):
+        with pytest.raises(ValueError, match="backend"):
+            llm_evaluator.evaluate_with_llm([self.PROBLEM], "cs", backend="accuont")
+
+
 class TestMain:
     """The command line: exit codes, coverage report and cache saving."""
 
@@ -746,7 +840,15 @@ class TestMain:
         monkeypatch.setattr(llm_evaluator, "generate_problems", lambda *_a: problems)
         monkeypatch.setattr(llm_evaluator.time, "sleep", lambda _s: None)
         paths = SimpleNamespace(out=tmp_path / "out.json", cache=tmp_path / "cache.json")
-        argv = ["llm_evaluator", "--cheatsheet", str(cheatsheet), "--sample", "2"]
+        argv = [
+            "llm_evaluator",
+            "--backend",
+            "api",
+            "--cheatsheet",
+            str(cheatsheet),
+            "--sample",
+            "2",
+        ]
         argv += ["--output", str(paths.out), "--cache-file", str(paths.cache)]
         monkeypatch.setattr("sys.argv", argv)
         return paths
@@ -759,7 +861,8 @@ class TestMain:
 
     def _reply(self, text: str):
         usage = SimpleNamespace(input_tokens=1, output_tokens=1)
-        return SimpleNamespace(content=[SimpleNamespace(text=text)], usage=usage)
+        content = [SimpleNamespace(type="text", text=text)]
+        return SimpleNamespace(content=content, usage=usage, stop_reason="end_turn")
 
     def test_environment_error_exits_one(self, run_main, monkeypatch, capsys):
         def fail(*_a, **_kw):

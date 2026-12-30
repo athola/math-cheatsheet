@@ -1,12 +1,15 @@
-"""Evaluate the cheatsheet with a real LLM (Claude via Anthropic API).
+"""Evaluate the cheatsheet with a real LLM (Claude).
 
 Sends the competition prompt template with the cheatsheet and equation pairs,
 then parses the LLM's VERDICT response to measure real-world accuracy.
 
 Usage:
-    ANTHROPIC_API_KEY=sk-... python src/llm_evaluator.py [--sample N] [--model MODEL]
+    python src/llm_evaluator.py [--sample N] [--model MODEL] [--backend account|api]
 
-Requires: pip install anthropic
+By default the questions run on the Claude account that Claude Code is signed
+in to (``claude auth login``) and count against its plan. ``--backend api``
+uses the Anthropic API instead; it needs ``pip install anthropic`` and
+``ANTHROPIC_API_KEY``, and is billed to that key.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from claude_account import ClaudeAccountClient, ClaudeAccountError
 from config import (
     EVAL_CACHE_VERSION as CACHE_VERSION,
 )
@@ -42,6 +46,15 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_MODEL = "claude-opus-5-6"
+BACKENDS = ("account", "api")
+DEFAULT_BACKEND = "account"
+
+# Set on every request, because Claude Code and the API can differ in defaults.
+EFFORT = "medium"
+# Thinking counts towards this limit, so it is far above the length of an answer.
+MAX_TOKENS = 16_000
+
 EVAL_PROMPT = """\
 You are a mathematician specializing in equational theories of magmas.
 Your task is to determine whether Equation 1 ({equation1}) implies \
@@ -55,14 +68,22 @@ COUNTEREXAMPLE: required if VERDICT is FALSE, empty otherwise.
 """
 
 
-def compute_cache_key(cheatsheet: str, equation_1: str, equation_2: str, *, model: str) -> str:
+def compute_cache_key(
+    cheatsheet: str,
+    equation_1: str,
+    equation_2: str,
+    *,
+    model: str,
+    backend: str = DEFAULT_BACKEND,
+) -> str:
     """Compute a deterministic cache key for one question put to one model.
 
-    The model and the prompt template are part of the key because an answer
-    from another model, or to another prompt, is not an answer to this one.
+    The model, effort, backend and prompt template are part of the key because
+    an answer from another model, or to another prompt, is not an answer to
+    this one. The backend counts because Claude Code adds a note to the prompt.
     """
     template_hash = hashlib.sha256(EVAL_PROMPT.encode("utf-8")).hexdigest()
-    blob = "\x00".join((model, template_hash, cheatsheet, equation_1, equation_2))
+    blob = "\x00".join((model, EFFORT, backend, template_hash, cheatsheet, equation_1, equation_2))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
@@ -205,6 +226,8 @@ def _is_transient_api_error(exc: Exception) -> bool:
     ``InternalServerError`` and ``OverloadedError``. A rejected key, request
     or model name would fail for every problem, so those end the run.
     """
+    if isinstance(exc, ClaudeAccountError):
+        return exc.transient
     if anthropic is None or not isinstance(exc, anthropic.APIError):
         return False
     return not isinstance(
@@ -226,7 +249,7 @@ def _llm_call(
     cache: EvalCache | None,
     cache_key: str,
 ) -> tuple[bool | None, str, int, int]:
-    """Call the LLM API, store in cache, rate-limit. Returns (predicted, text, in_tok, out_tok)."""
+    """Ask the model, store in cache, rate-limit. Returns (predicted, text, in_tok, out_tok)."""
     prompt = EVAL_PROMPT.format(
         equation1=prob["equation_1"],
         equation2=prob["equation_2"],
@@ -234,12 +257,16 @@ def _llm_call(
     )
     response = client.messages.create(
         model=model,
-        max_tokens=1024,
+        max_tokens=MAX_TOKENS,
+        output_config={"effort": EFFORT},
         messages=[{"role": "user", "content": prompt}],
     )
-    text = response.content[0].text
-    predicted = parse_verdict(text)
-    if predicted is None:
+    # Thinking comes back as blocks of its own, before the text.
+    text = "".join(block.text for block in response.content if block.type == "text")
+    predicted = None
+    if response.stop_reason != "end_turn":
+        logger.warning("Reply to problem %s ended early: %s", prob["id"], response.stop_reason)
+    elif (predicted := parse_verdict(text)) is None:
         # parse_verdict stays silent when there is no VERDICT line, but here
         # the text is always a full reply, so that is a compliance failure.
         logger.warning("No usable verdict in the reply to problem %s", prob["id"])
@@ -271,15 +298,35 @@ def _resolve_from_cache(cache: EvalCache | None, cache_key: str) -> tuple[bool |
     return entry["predicted"], entry["response_text"]
 
 
+def _make_client(backend: str) -> Any:
+    """Return a client for *backend*, or raise ``OSError`` if it is not set up."""
+    if backend == "account":
+        return ClaudeAccountClient()
+    if anthropic is None:
+        raise OSError(
+            "anthropic SDK not installed. Run `pip install anthropic`"
+            " or pass a pre-configured client to evaluate_with_llm."
+        )
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if not api_key or api_key.startswith("your_"):
+        raise OSError(
+            "ANTHROPIC_API_KEY environment variable is not set."
+            " Run `export ANTHROPIC_API_KEY=sk-ant-...` before invoking,"
+            " or pass a pre-configured client to evaluate_with_llm."
+        )
+    return anthropic.Anthropic(api_key=api_key)
+
+
 def evaluate_with_llm(
     problems: list[dict],
     cheatsheet: str,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = DEFAULT_MODEL,
     max_problems: int | None = None,
     cache: EvalCache | None = None,
     client: Any | None = None,
+    backend: str = DEFAULT_BACKEND,
 ) -> dict:
-    """Evaluate problems using the Anthropic API.
+    """Evaluate problems by asking a Claude model.
 
     Args:
         problems: List of problem dicts with equation_1, equation_2, answer.
@@ -288,21 +335,13 @@ def evaluate_with_llm(
         max_problems: Limit number of problems evaluated.
         cache: Optional EvalCache instance. Pass None to skip caching.
         client: Optional pre-configured Anthropic client (for testing).
+        backend: "account" for the signed-in Claude account, "api" for the
+            Anthropic API. With *client*, it only labels the results.
     """
+    if backend not in BACKENDS:
+        raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
     if client is None:
-        if anthropic is None:
-            raise OSError(
-                "anthropic SDK not installed. Run `pip install anthropic`"
-                " or pass a pre-configured client to evaluate_with_llm."
-            )
-        api_key = os.environ.get("ANTHROPIC_API_KEY")
-        if not api_key or api_key.startswith("your_"):
-            raise OSError(
-                "ANTHROPIC_API_KEY environment variable is not set."
-                " Run `export ANTHROPIC_API_KEY=sk-ant-...` before invoking,"
-                " or pass a pre-configured client to evaluate_with_llm."
-            )
-        client = anthropic.Anthropic(api_key=api_key)
+        client = _make_client(backend)
 
     if max_problems:
         problems = problems[:max_problems]
@@ -318,7 +357,7 @@ def evaluate_with_llm(
 
     for i, prob in enumerate(problems):
         cache_key = compute_cache_key(
-            cheatsheet, prob["equation_1"], prob["equation_2"], model=model
+            cheatsheet, prob["equation_1"], prob["equation_2"], model=model, backend=backend
         )
 
         cached = _resolve_from_cache(cache, cache_key)
@@ -340,7 +379,7 @@ def evaluate_with_llm(
                     continue
                 logger.exception("Cannot continue after problem %s", prob["id"])
                 raise
-            source = "API"
+            source = backend.upper()
             run_input_tokens += in_tok
             run_output_tokens += out_tok
 
@@ -385,6 +424,7 @@ def evaluate_with_llm(
         "attempted": len(problems),
         "total": total,
         "model": model,
+        "backend": backend,
         "results": results_log,
         "cache_hits": cache_hits,
         "cache_misses": cache_misses,
@@ -454,7 +494,13 @@ def generate_problems(n_normal: int = 50, n_hard: int = 10) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate cheatsheet with LLM")
     parser.add_argument("--sample", type=int, default=60, help="Number of problems")
-    parser.add_argument("--model", default="claude-sonnet-4-20250514")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Full model name")
+    parser.add_argument(
+        "--backend",
+        choices=BACKENDS,
+        default=DEFAULT_BACKEND,
+        help="Signed-in Claude account, or the API with ANTHROPIC_API_KEY (default: account)",
+    )
     parser.add_argument("--cheatsheet", default="cheatsheet/competition-v1.txt")
     parser.add_argument("--output", default="research/data/etp/llm_eval_results.json")
     parser.add_argument("--no-cache", action="store_true", help="Bypass cache, force all API calls")
@@ -483,9 +529,11 @@ def main() -> None:
     problems = generate_problems(n_normal, n_hard)
     print(f"Generated {len(problems)} problems")
 
-    print(f"\nEvaluating with {args.model}...")
+    print(f"\nEvaluating with {args.model} (backend: {args.backend})...")
     try:
-        result = evaluate_with_llm(problems, cheatsheet, args.model, args.sample, cache=cache)
+        result = evaluate_with_llm(
+            problems, cheatsheet, args.model, args.sample, cache=cache, backend=args.backend
+        )
     except OSError as exc:
         # Library raises; CLI translates to a process exit (#51).
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -517,14 +565,15 @@ def main() -> None:
         )
         print(
             f"  Tokens (this run): {tok['input_tokens']} in + {tok['output_tokens']} out "
-            f"(~${cost:.4f})"
+            f"(~${cost:.4f} at API prices)"
         )
 
     if cache is not None:
         stats = cache.get_stats()
         print(
             f"  Tokens (all time): {stats['total_input_tokens']} in + "
-            f"{stats['total_output_tokens']} out (~${stats['total_cost_estimate_usd']:.4f})"
+            f"{stats['total_output_tokens']} out "
+            f"(~${stats['total_cost_estimate_usd']:.4f} at API prices)"
         )
 
     if result["total"] == 0:

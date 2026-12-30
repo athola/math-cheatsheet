@@ -38,7 +38,7 @@ Report the latest known metrics:
 - Deadline: April 20, 2026
 
 ### 5. Remaining improvements
-- LLM testing (needs ANTHROPIC_API_KEY)
+- LLM testing (needs a signed-in Claude account or ANTHROPIC_API_KEY)
 - HuggingFace official problems (needs auth)
 - 28 irreducible false negatives from mid-range equations
 

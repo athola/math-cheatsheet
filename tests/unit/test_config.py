@@ -114,19 +114,19 @@ class TestPricingConstants:
     @pytest.mark.unit
     def test_input_price_matches_expected_rate(self):
         """
-        Scenario: Input price matches $3 per 1M tokens
+        Scenario: Input price matches $4 per 1M tokens
         Given the config module
         When I read PRICE_INPUT_PER_TOKEN
-        Then it equals 3e-6
+        Then it equals 4e-6
         """
-        assert abs(PRICE_INPUT_PER_TOKEN - 3e-6) < 1e-12
+        assert abs(PRICE_INPUT_PER_TOKEN - 4e-6) < 1e-12
 
     @pytest.mark.unit
     def test_output_price_matches_expected_rate(self):
         """
-        Scenario: Output price matches $15 per 1M tokens
+        Scenario: Output price matches $20 per 1M tokens
         Given the config module
         When I read PRICE_OUTPUT_PER_TOKEN
-        Then it equals 15e-6
+        Then it equals 20e-6
         """
-        assert abs(PRICE_OUTPUT_PER_TOKEN - 15e-6) < 1e-12
+        assert abs(PRICE_OUTPUT_PER_TOKEN - 20e-6) < 1e-12

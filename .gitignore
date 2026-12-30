@@ -72,6 +72,9 @@ lean/.lake/
 rust/target/
 rust/Cargo.lock
 
+# LLM answer cache: full replies, which can quote account details
+experiments/eval_cache.json
+
 # Large data files (download via make download-etp)
 research/data/etp/implications.csv
 research/data/etp/implications.csv.sha256
