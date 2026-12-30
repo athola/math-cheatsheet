@@ -1,77 +1,41 @@
 # TLA+ Magma Specifications
 
-This directory contains TLA+ specifications for exploring finite magmas and verifying equational implications.
+Run `make tla-check` from the repository root to check `Size2Check.tla`. See
+[`../README.md`](../README.md) for setup and for running TLC directly.
 
 ## Files
 
-### Size2Check.tla
-The only module TLC checks. It enumerates all 16 size-2 operations and asserts the
-property counts and two non-implications (associativity and idempotence each fail to
-imply commutativity). The modules below are not machine-checked.
+| File | Status | Contents |
+|------|--------|----------|
+| `Size2Check.tla` | Checked by TLC | Enumerates all 16 size-2 operations. Asserts how many are associative, commutative and idempotent, and that neither associativity nor idempotence implies commutativity |
+| `Magma.tla` | Parses | Magma structure, algebraic properties, Cayley table |
+| `Invariants.tla` | Parses | Invariants written as operators. Nothing checks them |
+| `EquationChecking.tla` | Sketch | Term evaluation, equation satisfaction, common laws |
+| `MagmaModel.tla` | Sketch | Example magmas of size 1 to 4 |
+| `InvariantCheck.tla` | Sketch | Size-2 enumeration written as theorems |
+| `TEST_MODEL.tla` | Sketch | Test cases written as theorems |
+| `MagmaProperties.cfg` | Sketch | Not a valid TLC configuration |
 
-### Magma.tla
-Core magma specification defining:
-- Magma structure (set with binary operation)
-- Algebraic properties (associativity, commutativity, identity)
-- Cayley table generation
-- Model checking helpers
+SANY rejects the `.tla` sketches. Do not cite them as evidence that a result was
+model-checked.
 
-### EquationChecking.tla
-Equation verification module:
-- Term representation and evaluation
-- Equation satisfaction checking
-- Counterexample finding
-- Common equation templates (associativity, commutativity, etc.)
+## Use the TLA+ Toolbox
 
-### MagmaModel.tla
-Concrete magma models for testing:
-- Small magmas (size 1-4)
-- Counterexample magmas (non-associative, non-commutative)
-- Common algebraic structures (groups, Klein four-group)
+1. Install the [TLA+ Toolbox](https://lamport.azurewebsites.net/tla/toolbox.html).
+2. Open `Size2Check.tla` as a new specification.
+3. Create a model with behaviour spec `Spec` and invariant `TypeOK`.
+4. Run TLC. A false fact stops the run with an assumption error.
 
-### MagmaProperties.cfg
-Model checker configuration for verifying properties.
+## Find a Counterexample
 
-## Usage
+To refute E1 ⇒ E2, find a magma where E1 holds and E2 fails. The search over
+magmas of size 2 and 3 is in Python, in [`../python/`](../python/):
 
-### Manual Model Checking with TLA+ Toolbox:
-
-1. Install TLA+ Toolbox from https://lamport.azurewebsites.net/tla/toolbox.html
-2. Open Magma.tla in the Toolbox
-3. Create a new model
-4. Configure constants (S, op)
-5. Run TLC model checker
-
-### Programmatic Usage (via PlusCal or Python integration):
-
-For automated counterexample generation, use the Python integration in `../python/`.
-
-## Key Concepts
-
-### Magma
-A magma is the most basic algebraic structure: a set with a binary operation. No axioms required.
-
-### Equation Encoding
-Equations are encoded as pairs of terms. Terms are sequences:
-- `["x"]` represents variable x
-- `["*", t1, t2]` represents (t1 * t2)
-
-### Counterexample Finding
-To find a counterexample to an implication E1 => E2:
-1. Find a magma where E1 holds
-2. Check if E2 also holds
-3. If E2 doesn't hold, we have a counterexample
-
-## Integration with Lean
-
-- TLA+ provides finite model exploration
-- Lean provides proof verification
-- Together they give a complete verification pipeline:
-  - Lean proves implications (soundness)
-  - TLA+ finds counterexamples (completeness for finite models)
+```bash
+make find-counterexamples SIZE=3
+```
 
 ## References
 
-- TLA+ Specification Language: https://lamport.azurewebsites.net/tla/tla.html
-- Equational Logic: "A Tarski-Frege proof system for equational logic"
-- Universal Algebra: Burris & Sankappanavar
+- TLA+ specification language: https://lamport.azurewebsites.net/tla/tla.html
+- Universal algebra: Burris and Sankappanavar, *A Course in Universal Algebra*

@@ -67,7 +67,7 @@ test-property: ## Run property-based invariant tests (Hypothesis)
 	$(PYTHONPATH) $(PYTEST) -v -m property
 
 .PHONY: test-cross-language
-test-cross-language: ## Run cross-language consistency tests (Python ↔ Rust)
+test-cross-language: ## Run cross-language consistency tests (Python, Rust and Lean)
 	$(PYTHONPATH) $(PYTEST) -v -m cross_language
 
 .PHONY: test-rust

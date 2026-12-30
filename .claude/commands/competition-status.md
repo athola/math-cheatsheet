@@ -25,21 +25,23 @@ else
 fi
 ```
 
-### 3. Accuracy metrics (from last evaluation)
-Report the latest known metrics:
-- Programmatic accuracy: 98.01% on 500K random sample
-- Competition accuracy: 97.67% on 1200 synthetic problems
-- Precision: 100% (zero false positives)
-- Recall: 94.64%
+### 3. Accuracy metrics
+Measure these now, because figures copied into this file go out of date. Both
+need the implication matrix.
+```bash
+make evaluate-problems   # competition problem files
+make accuracy-gate       # random sample of the matrix, without oracle labels
+```
+The README's Status table has the figures for the full matrix. They score the
+decision procedure. They do not measure an LLM reading the cheatsheet.
 
 ### 4. Key stats
 - Collapse equations: 1496 / 4694 (31.9%)
-- Decision procedure phases: 10 steps
-- Deadline: April 20, 2026
+- Decision procedure phases: listed in the README under "Decision Procedure"
+- Stage 1 deadline: April 20, 2026
 
 ### 5. Remaining improvements
 - LLM testing (needs a signed-in Claude account or ANTHROPIC_API_KEY)
 - HuggingFace official problems (needs auth)
-- 28 irreducible false negatives from mid-range equations
 
 Report all of the above clearly.

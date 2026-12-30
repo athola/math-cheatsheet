@@ -1,8 +1,11 @@
 # SAIR Math Distillation Challenge - Specification v2
 
 **Date**: 2026-03-19
-**Status**: Active
+**Status**: Historical
 **Deadline**: April 20, 2026
+
+> **Planning record from March 2026.** The checkboxes and projections were not
+> updated afterwards. For current results see the [README](../README.md#status).
 
 ## Overview
 
@@ -117,8 +120,8 @@ answer "Does Equation 1 imply Equation 2?" for equational laws of magmas.
 | Metric | Value |
 |--------|-------|
 | Total equations | 4,694 |
-| Proven TRUE | 8,178,279 (37.1%) |
-| Proven FALSE | 13,855,357 (62.9%) |
+| TRUE, proven or conjectured | 8,178,279 (37.1%), of which 10,657 conjectured |
+| FALSE, proven or conjectured | 13,855,357 (62.9%), of which 586,925 conjectured |
 | Collapse equations | 1,496 (31.9%) |
 | TRUE from collapse | 85.9% of all TRUE |
 | Non-collapse TRUE rate | 7.7% |

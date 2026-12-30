@@ -1,8 +1,11 @@
 # SAIR Math Distillation Challenge - Project Brief v2
 
 **Date**: 2026-03-19
-**Status**: Active
+**Status**: Historical
 **Deadline**: April 20, 2026 (Stage 1)
+
+> **Planning record from March 2026.** The checkboxes and projections were not
+> updated afterwards. For current results see the [README](../README.md#status).
 
 ## Problem Statement
 
@@ -25,13 +28,14 @@ The problem space is the Equational Theories Project (ETP) by Terence Tao et al:
 | Category | Equations | % | Implies N others |
 |----------|-----------|---|-----------------|
 | Collapse (force \|M\|=1) | 1,496 | 31.9% | All 4694 |
-| Weak (almost nothing) | 614 | 13.1% | <=5 |
+| Weak (almost nothing) | 613 | 13.1% | 2-5 |
+| Low | 1,125 | 24.0% | 6-99 |
 | Mid-range | 898 | 19.1% | 100-1000 |
-| Strong non-collapse | ~1,086 | 23.1% | 1000-4600 |
+| Strong non-collapse | 561 | 12.0% | Over 1000 |
 | Tautology (x=x) | 1 | 0.02% | 1 (itself) |
 
 ### The 86% Rule
-85.9% of all TRUE implications originate from the 1,496 collapse equations.
+85.9% of all TRUE implications come from the 1,496 collapse equations.
 Among non-collapse pairs, only 7.7% are TRUE (92.3% FALSE).
 
 ### Accuracy Projections
@@ -156,9 +160,9 @@ Input: (Equation 1, Equation 2)
 
 ## Key Files
 
-- `research/data/etp/` — Full ETP equation list and implication matrix
-- `src/etp_parser.py` — Parse ETP equations into structured format
-- `src/implication_oracle.py` — Query the 22M implication matrix
-- `src/cheatsheet_optimizer.py` — Generate and evaluate cheatsheets
-- `src/evaluator.py` — Score cheatsheet against competition problems
-- `cheatsheet/v4.txt` — Competition cheatsheet (<=10KB)
+- `research/data/etp/`: ETP equation list and implication matrix
+- `src/etp_equations.py`: load and classify the ETP equations
+- `src/implication_oracle.py`: query the 22M implication matrix
+- `src/decision_procedure.py`: predict TRUE or FALSE for a pair
+- `src/competition_evaluator.py`: score the procedure on the matrix or on problem files
+- `cheatsheet/competition.txt`: competition submission (<=10KB)

@@ -1,14 +1,14 @@
-# Math Cheatsheet — Equational Theories
+# Math Cheatsheet: Equational Theories
 
-A 10KB reference for determining equational implication in magmas,
-checked against the full implication matrix. Built for the
+A 10KB reference for determining equational implication in magmas, with
+a decision procedure scored on the full implication matrix. Built for the
 [SAIR Mathematics Distillation Challenge][sair-challenge],
 using Lean 4, TLA+, Rust, and Python.
 
-**99.98% agreement** with the full 22M implication matrix
-(4,694 equations, 22,033,636 pairs), with or without the
-precomputed labels ([details](#status)) | 10,229 bytes of 10,240 limit
-| current version: `0.2.2` ([CHANGELOG](CHANGELOG.md))
+The decision procedure has **99.98% agreement** with the full 22M
+implication matrix (4,694 equations, 22,033,636 pairs), with or without
+the precomputed labels ([details](#status)) | cheatsheet: 10,229 bytes
+of 10,240 limit | current version: `0.2.2` ([CHANGELOG](CHANGELOG.md))
 
 The dataset and canonical proofs are sourced from the upstream
 [Equational Theories Project][etp] (Tao et al.); this repository
@@ -36,7 +36,7 @@ harness.
 The [SAIR Foundation][sair] (Tao & Davis, 2026) asks: given two
 equational laws over magmas, does Equation 1 imply Equation 2?
 Contestants produce a compact cheatsheet that a weak LLM reads at
-inference time — no internet, no calculator. Top 1,000 entries
+inference time, without internet access or a calculator. Top 1,000 entries
 advance to Stage 2, which requires formal proofs or valid
 counterexamples.
 
@@ -122,7 +122,7 @@ larger ones.
 | TLA+ tools | `tla2tools.jar` (Java 17+) | model checking (`make tla-check`) |
 
 Rust, Lean, and TLA+ are only required for the matching
-verification targets; `make test` works with Python alone.
+verification targets. `make test` works with Python alone.
 
 ### Build
 
@@ -151,7 +151,7 @@ Four languages cover complementary verification angles:
 | Model checking | TLA+        | State-space exploration of magma specifications    |
 
 Sub-project READMEs:
-[`lean/README.md`](lean/README.md) (proof scaffolding) and
+[`lean/README.md`](lean/README.md) (modules and what they prove) and
 [`tla/README.md`](tla/README.md) (TLA+ specifications and TLC
 configurations).
 
@@ -219,6 +219,7 @@ math-cheatsheet/
 │   ├── term.py                # Canonical Term AST + parser
 │   ├── cayley.py              # Shared Cayley table validation
 │   ├── completion.py          # Completion prover, chains laws into proofs
+│   ├── proof_cache.py         # Stores the prover's result between runs
 │   ├── equation_analyzer.py   # Structural analysis + counterexamples
 │   ├── etp_equations.py       # ETP dataset catalog (4,694 equations)
 │   ├── implication_oracle.py  # 22M ground-truth matrix
@@ -236,6 +237,7 @@ math-cheatsheet/
 ├── cheatsheet/           # Cheatsheet versions (v1 → final, competition)
 ├── scripts/              # CLI utilities, TLA+ automation, Lean scaffolding
 ├── docs/                 # Specification and analysis
+├── experiments/          # Validation scripts for the first cheatsheets
 ├── research/             # Domain research notes + ETP dataset
 └── Makefile              # Build, test, and validate targets
 ```
@@ -248,7 +250,7 @@ math-cheatsheet/
 make test                 # full Python suite, including the slow tests
 make test-quick           # fast tests only, stops at the first failure
 make test-property        # property-based tests (Hypothesis)
-make test-cross-language  # Python/Rust consistency checks
+make test-cross-language  # Python, Rust and Lean agree
 make test-rust            # Rust proptest invariants
 make test-invariants      # all invariant tests combined
 ```
@@ -309,17 +311,19 @@ change. The `slow` full-matrix tests run locally only.
 
 ## Documentation
 
-- [Specification](docs/specification.md) — cheatsheet requirements
+- [Specification](docs/specification.md): cheatsheet requirements
   and acceptance criteria
-- [Competition rules analysis](docs/competition-rules-analysis.md) —
-  constraint deep-dive
-- [Formal verification summary](docs/formal-verification-summary.md) —
-  Lean 4 and TLA+ approach, tool versions, verified implications
-- [Project brief](docs/project-brief.md) — origin, scope, and success
+- [Competition rules analysis](docs/competition-rules-analysis.md):
+  constraints and open questions at the start
+- [Formal verification summary](docs/formal-verification-summary.md):
+  what Lean 4 and TLA+ check here, and what they do not
+- [Project brief](docs/project-brief.md): origin, scope, and success
   criteria
-- [Research index](research/archive/INDEX.md) — domain research
+- [Lessons learned](docs/lessons-learned.md): what went wrong and what
+  changed as a result
+- [Research index](research/archive/INDEX.md): domain research
   notes and bibliography
-- [CHANGELOG](CHANGELOG.md) — release history
+- [CHANGELOG](CHANGELOG.md): release history
 
 ## Acknowledgments
 
@@ -328,14 +332,14 @@ the work of the [Equational Theories Project][etp] (Tao, Davis, and
 contributors), released under Apache-2.0. This repository reuses
 that dataset and replicates a fraction of its results inside a
 10,240-byte cheatsheet plus an independent multi-language
-verification harness; nothing here supersedes the upstream proofs.
+verification harness. The upstream proofs remain authoritative.
 
 ## Links
 
 - [SAIR Foundation][sair]
 - [SAIR Competition Portal][sair-challenge]
 - [Equational Theories Project][etp]
-  (Tao et al. — the upstream Lean 4 dataset)
+  (Tao et al., the upstream Lean 4 dataset)
 - [Zulip Community][zulip]
 
 [sair]: https://sair.foundation/

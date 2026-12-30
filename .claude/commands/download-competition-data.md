@@ -8,36 +8,22 @@ Download the required data files for the SAIR Math Distillation Challenge.
 
 ## Instructions
 
-### 1. ETP Equations (always available)
+### 1. Equations and implication matrix
+Both come from the Equational Theories Project. The matrix is about 58MB and is
+needed for evaluation. Files that are already complete are kept.
 ```bash
-curl -sL "https://raw.githubusercontent.com/teorth/equational_theories/main/data/equations.txt" > research/data/etp/equations.txt
-echo "Downloaded $(wc -l < research/data/etp/equations.txt) equations"
+make download-etp
+make etp-status
 ```
 
-### 2. Raw Implications Matrix (58MB, required for evaluation)
-The implications CSV must be downloaded manually from the ETP website or copied from a local source:
-- Source: https://teorth.github.io/equational_theories/implications/ → "Download raw implications table"
-- Save to: `research/data/etp/implications.csv`
-- Also check: `/mnt/c/Users/alext/Downloads/export_raw_implications_3_19_2026.csv`
-
-```bash
-if [ ! -f research/data/etp/implications.csv ]; then
-    if [ -f /mnt/c/Users/alext/Downloads/export_raw_implications_3_19_2026.csv ]; then
-        cp /mnt/c/Users/alext/Downloads/export_raw_implications_3_19_2026.csv research/data/etp/implications.csv
-        echo "Copied from Downloads"
-    else
-        echo "ERROR: Download implications.csv manually from the ETP website"
-    fi
-fi
-```
-
-### 3. Competition Problems (gated, requires HuggingFace auth)
+### 2. Competition Problems (gated, requires HuggingFace auth)
 The official normal.jsonl and hard.jsonl require HuggingFace authentication:
 ```bash
 # If you have huggingface-cli with auth:
 # huggingface-cli download SAIR-Foundation/STEP normal.jsonl hard.jsonl --local-dir research/data/etp/competition/
 
 # Otherwise, generate synthetic problems from the implication matrix:
+mkdir -p research/data/etp/competition
 PYTHONPATH=src venv/bin/python -c "
 from llm_evaluator import generate_problems
 import json
@@ -48,4 +34,5 @@ print(f'Generated {len(problems)} problems')
 "
 ```
 
-Verify all files exist and report status.
+Verify all files exist and report status. A download without authentication can save
+an error message as the file, and `make evaluate-problems` reports that.

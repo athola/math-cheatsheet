@@ -264,6 +264,14 @@ All notable changes to this project will be documented in this file.
   CI leaves slow tests out
 
 ### Documentation
+- The Lean and TLA+ docs describe what is really checked: one TLA+
+  specification, and the theorems in `lean/`. They quoted code that did
+  not exist, coverage figures and red-flag percentages with no source
+- `lean/README.md` explains the modules and how to check the proofs
+- The planning documents from March 2026 are marked as historical, and
+  their wrong file names and matrix statistics are corrected
+- The Claude commands measure accuracy instead of quoting old figures, and
+  get the implication matrix with `make download-etp`
 - The `match_pattern` docstring names non-linearity in the pattern as
   the property that enables `x*x → x` rules (#62)
 - `test_phase6_rewrite` docstring is now unambiguous about which

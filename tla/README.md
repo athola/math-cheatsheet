@@ -1,165 +1,122 @@
-# TLA+ Formal Verification for Magma Theory
+# TLA+ Specifications for Magmas
 
-This directory contains TLA+ specifications for exploring finite magma state spaces and verifying equational implications through model checking.
+TLC checks one specification here, `Size2Check.tla`, which covers all 16 magmas
+of size 2. The other modules are operator libraries or sketches.
 
 ## Directory Structure
 
 ```
 tla/
 ├── MagmaSpecifications/
-│   ├── Size2Check.tla         # The spec TLC checks: all 16 size-2 magmas
-│   ├── Magma.tla              # Basic magma definitions and properties
-│   ├── EquationChecking.tla   # Term evaluation and equation satisfaction
-│   ├── MagmaModel.tla         # Concrete magma models for testing
-│   ├── TEST_MODEL.tla         # Test theorems and property checking
-│   ├── Size2Check.cfg         # TLC configuration for Size2Check
-│   ├── MagmaModel.cfg         # TLC configuration for MagmaModel
-│   └── EquationChecking.cfg   # TLC configuration for equation checking
-└── Counterexamples/           # (TODO) Automated counterexample generation
+│   ├── Size2Check.tla / .cfg        # Checked by TLC: all 16 size-2 magmas
+│   ├── Magma.tla                    # Parses: basic definitions and properties
+│   ├── Invariants.tla               # Parses: invariants as operators
+│   ├── EquationChecking.tla / .cfg  # Sketch: term evaluation
+│   ├── MagmaModel.tla / .cfg        # Sketch: example magmas
+│   ├── InvariantCheck.tla           # Sketch: size-2 enumeration
+│   ├── TEST_MODEL.tla               # Sketch: test theorems
+│   └── MagmaProperties.cfg          # Sketch: not a valid TLC configuration
+├── Counterexamples/                 # Counterexample database (Python) and a sketch
+└── python/                          # Magma search and TLC wrapper
 ```
 
-Only `Size2Check.tla` is machine-checked. `Magma.tla` and `Invariants.tla` parse but
-only define operators. The other modules are sketches that SANY rejects; each one's
-header says why.
+SANY rejects the modules marked as sketches. The header of each one says why.
 
 ## Prerequisites
 
-1. **TLA+ Toolbox**: Download from https://lamport.azurewebsites.net/tla/toolbox.html
-2. **TLC Model Checker**: Included with Toolbox
-3. **Python 3.8+**: For wrapper scripts
+- Java 17 or newer
+- Python 3.12 or newer, for the wrapper scripts
+- `tla2tools.jar`, which `make tla-setup` downloads to `tla/tools/`
 
-## Key Modules
+## Run the Model Checker
 
-### Magma.tla
-Defines the fundamental magma structure:
-- `Magma`: Set with binary operation (no axioms required)
-- `Associative`: Property for semigroups
-- `Commutative`: Property for commutative operations
-- `HasIdentity`: Property for monoids
-- `CayleyTable`: Generate operation table
+From the repository root:
 
-### EquationChecking.tla
-Term evaluation and equation verification:
-- `Eval(term)`: Evaluate a term under variable assignment
-- `EquationSatisfied(eqn)`: Check if equation holds for all assignments
-- `FindCounterexample(eqn)`: Find assignment where equation fails
-- `ImplicationHolds(E1, E2)`: Check if E1 ⇒ E2 in current magma
+```bash
+make tla-setup          # once
+make tla-check
+make tla-check-verbose  # with TLC's output
+```
 
-### MagmaModel.tla
-Concrete magma examples:
-- `M2_XOR`: 2-element XOR group (Z/2Z)
-- `M2_AND`: 2-element AND semilattice
-- `M2_OR`: 2-element OR semilattice
-- `M3_Z3`: 3-element cyclic group
-- `M4_Klein`: Klein four-group
-- `NonAssociativeMagma`: Counterexample to associativity
-- `NonCommutativeMagma`: Counterexample to commutativity
+To run TLC directly:
 
-## Running Model Checker
-
-### Via Toolbox (GUI)
-1. Open TLA+ Toolbox
-2. Create new spec → Add `Size2Check.tla`
-3. Create model → behaviour spec `Spec`, invariant `TypeOK`
-4. Run model checker
-
-### Via Command Line
 ```bash
 cd tla/MagmaSpecifications
 java -cp ../tools/tla2tools.jar tlc2.TLC -config Size2Check.cfg Size2Check.tla
 ```
 
-### Via Python Wrapper
+`Size2Check.tla` states its facts in an `ASSUME`, which TLC evaluates before it
+explores any state. A false fact stops the run with an error. The invariant
+`TypeOK` is trivial and only gives TLC a behaviour to run.
+
+### From Python
+
 ```python
-# With PYTHONPATH=src:tla/python
+# With PYTHONPATH=src:tla/python, from the repository root
 from tla_bridge import TLAModelChecker
 
 checker = TLAModelChecker("tla/MagmaSpecifications")
-holds, trace = checker.check_property("Size2Check", "TypeOK", {})
+holds, trace = checker.check_property("Size2Check", "Size2Facts", {})
 ```
 
-## Equation Encoding
+## Modules
 
-Equations are encoded as pairs of term representations:
+### Magma.tla
 
-```
-Term := Variable | ["*", Term, Term]
-Variable := ["x"] | ["y"] | ["z"] | ...
-Equation := [Term, Term]
-```
+Operators for a carrier `S` and an operation `op`:
 
-Examples:
-- **Associativity**: `(x*y)*z = x*(y*z)`
-  ```tla
-  [["*", ["*", ["x"], ["y"]], ["z"]],
-   ["*", ["x"], ["*", ["y"], ["z"]]]
-  ```
+- `Associative`, `Commutative` and `HasIdentity`
+- `LeftIdentity(e)` and `RightIdentity(e)`
+- `CayleyTable`: the operation table
 
-- **Commutativity**: `x*y = y*x`
-  ```tla
-  [["*", ["x"], ["y"]],
-   ["*", ["y"], ["x"]]]
-  ```
+### EquationChecking.tla (sketch)
 
-- **Idempotence**: `x*x = x`
-  ```tla
-  [["*", ["x"], ["x"]],
-   ["x"]]
-  ```
+Shows how terms could be evaluated in TLA+:
 
-## Implication Verification
+- `Eval`: value of a term under an assignment
+- `EquationSatisfied(eqn)`: whether an equation holds for all assignments
+- `FindCounterexample(eqn)`: an assignment where the equation fails
+- `ImplicationHolds(E1, E2)`: whether E1 ⇒ E2 in the current magma
 
-To check if equation E1 implies E2:
+Terms are nested sequences. `["x"]` is a variable and `["*", t1, t2]` is a
+product, so commutativity is written:
 
 ```tla
-\* Direct implication check
-ImplicationHolds(E1, E2) ==
-    EquationSatisfied(E1) => EquationSatisfied(E2)
-
-\* Find counterexample to implication
-\* (i.e., state where E1 holds but E2 doesn't)
-FindImplicationCounterexample(E1, E2) ==
-    CHOOSE assign \in AllAssignments(...) :
-        /\ Eval(E1[1]) = Eval(E1[2])
-        /\ Eval(E2[1]) # Eval(E2[2])
+[["*", ["x"], ["y"]],
+ ["*", ["y"], ["x"]]]
 ```
 
-## Integration with Lean
+### MagmaModel.tla (sketch)
 
-The TLA+ and Lean 4 components work together:
+Example magmas: `M2_XOR`, `M2_AND`, `M2_OR`, `M3_Z3`, `M4_Klein`,
+`NonAssociativeMagma` and `NonCommutativeMagma`.
+
+## How Large a Magma Can Be Searched
+
+A carrier of size n has n^(n²) operations:
+
+| Size | Operations | Searched exhaustively by |
+|------|-----------|--------------------------|
+| 2 | 16 | TLC (`make tla-check`) and Python |
+| 3 | 19,683 | Python (`make find-counterexamples SIZE=3`) |
+| 4 | about 4.3 billion | nothing here |
+
+## TLA+ and Lean
 
 | Aspect | TLA+ | Lean 4 |
 |--------|------|--------|
-| **Strength** | Finite model enumeration | General constructive proofs |
-| **Output** | Counterexamples to false implications | Proof witnesses for true implications |
-| **Scope** | Small finite magmas (|S| ≤ 4) | All magmas (general) |
-| **Use Case** | "Red flag" patterns | "Hub equation" identification |
-
-## Usage Patterns for Cheatsheet Development
-
-1. **Find counterexamples**: Use TLA+ to explore small magmas and find where implications fail
-2. **Identify red flags**: Patterns that frequently produce counterexamples become "red flags" in cheatsheet
-3. **Verify with Lean**: Promising implications from Lean analysis get verified with TLA+ counterexample search
-4. **Generate training data**: Counterexamples train ML models to predict implication validity
-
-## Performance Considerations
-
-- **State space explosion**: For magma of size n, there are n^(n²) possible operations
-- **Practical limits**: TLC can handle magmas up to ~4 elements for full enumeration
-- **Optimization strategies**:
-  - Use symmetry reduction
-  - Exploit equation constraints to prune search space
-  - Parallel model checking with TLC's distributed mode
+| Method | Enumerates finite magmas | Checks proofs |
+| Can show | An implication is false | An implication is true or false |
+| Scope | Size 2 in this repository | Any magma |
 
 ## References
 
-- Lamport, L. (2002). "Specifying Systems: The TLA+ Language and Tools for Hardware and Software Engineers"
-- STEP dataset: 4694 equational laws for magmas
-- Equational Theories project (MIT): Formalizing implications in Lean 4
+- Lamport, L. (2002). *Specifying Systems: The TLA+ Language and Tools for
+  Hardware and Software Engineers*
+- [Equational Theories Project](https://github.com/teorth/equational_theories):
+  the 4,694 laws and their implications, formalized in Lean 4
 
 ## Next Steps
 
-- [ ] Complete TLAP-001: Test all modules with TLC
-- [ ] Implement FORMAL-003: Automated counterexample generation
-- [ ] Build counterexample database for ML training
-- [ ] Integrate with Lean implication verification results
+- [ ] Make the sketches parse, or remove them
+- [ ] Generate counterexamples into the database automatically

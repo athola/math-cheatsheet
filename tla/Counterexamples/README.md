@@ -1,40 +1,21 @@
-# TLA+ Counterexample Generation System
+# Counterexample Database
 
-This directory contains TLA+ specifications and Python tools for systematically exploring finite magma counterexamples to false equation implications.
+`counterexample_db.py` stores finite magmas that refute an implication between
+two laws, and summarizes the properties they share ("red flags"). It starts
+empty, and records are added from Python.
 
 ## Directory Structure
 
 ```
 Counterexamples/
-├── CounterexampleExplorer.tla  # Main TLA+ exploration module
-├── counterexample_db.py        # Python database for counterexamples
+├── CounterexampleExplorer.tla  # Sketch of the search in TLA+ (does not parse)
+├── counterexample_db.py        # Database and command line
 └── README.md                   # This file
 ```
 
-## Overview
-
-The counterexample generation system helps identify "red flag" patterns for the cheatsheet - when to suspect that an implication E₁ ⇒ E₂ might be false.
-
-### How It Works
-
-1. **Magma Generation**: Systematically generate all magmas of size n
-2. **Implication Testing**: For each magma, test if E₁ ⇒ E₂ holds
-3. **Counterexample Collection**: Store magmas where E₁ holds but E₂ doesn't
-4. **Pattern Analysis**: Identify common properties (red flags) among counterexamples
-
-## TLA+ Module: CounterexampleExplorer.tla
-
-### Key Features
-
-- `AllMagmasOfSize(n)`: Generate all magmas with n elements
-- `TestImplication(magma, E1, E2)`: Test if implication holds
-- `FindImplicationCounterexample(E1, E2, maxSize)`: Find counterexample
-- `GenerateImplicationReport(E1, E2)`: Create cheatsheet entry
-
-### Running with TLC
-
-This module is a sketch and does not parse, so TLC cannot run it (see its header).
-The spec that TLC checks is `../MagmaSpecifications/Size2Check.tla`.
+`CounterexampleExplorer.tla` is a sketch, and its header lists the defects. The
+specification that TLC checks is `../MagmaSpecifications/Size2Check.tla`. To
+search for counterexamples, use `make find-counterexamples`.
 
 ## Python Module: counterexample_db.py
 
@@ -47,9 +28,10 @@ The spec that TLC checks is `../MagmaSpecifications/Size2Check.tla`.
 ### Usage
 
 ```python
+# With PYTHONPATH=src:tla/Counterexamples, from the repository root
 from counterexample_db import CounterexampleDatabase
 
-# Initialize database
+# Uses counterexamples.json next to the script; pass a Path to use another file
 db = CounterexampleDatabase()
 
 # Add counterexample
@@ -76,6 +58,8 @@ entry = db.generate_cheatsheet_entry(43, 4512)
 
 ### CLI Commands
 
+Run these in `tla/Counterexamples/`, with this project installed:
+
 ```bash
 # Show database statistics
 python counterexample_db.py stats
@@ -87,26 +71,30 @@ python counterexample_db.py search 43 4512
 python counterexample_db.py report 43 4512
 ```
 
-## Red Flag Patterns
+## Red Flags
 
-Common red flags that indicate an implication might be false:
+A red flag is a property of the counterexample magma. These are the usual ones,
+with the share of all magmas of each size that have the property:
 
-| Red Flag | Description | Frequency |
-|----------|-------------|-----------|
-| `non_associative` | Operation is not associative | 87% |
-| `non_commutative` | Operation is not commutative | 73% |
-| `no_identity` | No identity element exists | 65% |
-| `idempotent_fails` | x·x ≠ x for some x | 54% |
+| Red flag | Meaning | Size 2 | Size 3 |
+|----------|---------|--------|--------|
+| `non_associative` | Operation is not associative | 50% | 99.4% |
+| `non_commutative` | Operation is not commutative | 50% | 96.3% |
+| `no_identity` | No two-sided identity element | 75% | 98.8% |
+| `idempotent_fails` | x·x ≠ x for some x | 75% | 96.3% |
 
-## Standard Implication Tests
+Most size-3 magmas have all four, so a red flag alone says little about an
+implication.
 
-Pre-configured tests for common implications:
+## Common Non-Implications
 
-- `TestAssocImpliesCommut`: Does associativity imply commutativity? **NO**
-- `TestCommutImpliesAssoc`: Does commutativity imply associativity? **NO**
-- `TestIdempImpliesCommut`: Does idempotence imply commutativity? **NO**
-- `TestMedialImpliesAssoc`: Does medial imply associativity? **NO** (`x*y = 1-y` on {0,1})
-- `TestLeftAbsorbImpliesIdem`: Does left absorption imply idempotence? **NO** (`x*y = 0` on {0,1})
+| Implication | Counterexample |
+|-------------|----------------|
+| Associative ⇒ commutative | `x*y = x` on {0,1} |
+| Commutative ⇒ associative | `[[1,1],[1,0]]` |
+| Idempotent ⇒ commutative | `x*y = x` on {0,1} |
+| Medial ⇒ associative | `x*y = 1-y` on {0,1} |
+| Left absorption ⇒ idempotent | `x*y = 0` on {0,1} |
 
 ## Cheatsheet Integration
 
@@ -124,31 +112,20 @@ Pre-configured tests for common implications:
 
 ### Status Meanings
 
-- `no_counterexample_recorded`: Nothing is stored for this pair. This is not evidence that the implication holds
-- `sometimes_false`: Few counterexamples (might be edge cases)
-- `likely_false`: Many counterexamples (probably false in general)
-- `very_likely_false`: Very many counterexamples (almost certainly false)
+One valid counterexample refutes an implication. The status only reflects how
+many are stored:
 
-## Performance Considerations
+| Status | Stored counterexamples |
+|--------|------------------------|
+| `no_counterexample_recorded` | None. This is not evidence that the implication holds |
+| `sometimes_false` | 1 to 10 |
+| `likely_false` | 11 to 100 |
+| `very_likely_false` | More than 100 |
 
-- **State Space**: For magma of size n, there are n^(n²) possible operations
-- **Practical Limits**: TLC can handle n ≤ 4 for full enumeration
-- **Optimization**: Use symmetry reduction and property-based filtering
-
-## Integration with Lean
-
-The counterexample database complements Lean's proof capabilities:
-
-| Aspect | TLA+ | Lean |
-|--------|------|------|
-| **Finding** | Discovers false implications | Proves true implications |
-| **Scope** | Finite magmas only | All magmas (general) |
-| **Output** | Counterexamples | Formal proofs |
-| **Use Case** | "Red flag" patterns | "Hub equations" |
+The database does not check that a stored magma satisfies the premise and fails
+the conclusion.
 
 ## Next Steps
 
-- [ ] Implement automated magma generation in Python
-- [ ] Build web interface for counterexample queries
-- [ ] Integrate with Lean implication verification
-- [ ] Generate counterexample training data for ML
+- [ ] Fill the database from the Python search
+- [ ] Check each magma against both laws when it is added

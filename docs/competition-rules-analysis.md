@@ -4,6 +4,9 @@
 **Date**: 2026-03-17
 **Status**: Complete
 
+> **Planning record from March 2026.** The open questions and next
+> steps were not updated afterwards. For current results see the [README](../README.md#status).
+
 ---
 
 ## Executive Summary

@@ -53,7 +53,7 @@ Each check had a quiet way out: a pipe that hid the exit code, a skip when a too
 ### Recommendation / action item
 
 - Make a new check fail once, on purpose, before relying on it.
-- In CI, treat a missing tool as a failure, not a skip.
+- In CI, make a missing tool fail the job.
 - Use `pipefail` when a check is piped.
 - Compare the number of skipped tests before and after a dependency update.
 
