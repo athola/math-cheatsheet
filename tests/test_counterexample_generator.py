@@ -12,6 +12,7 @@ import pytest
 from src.counterexample_generator import (
     CounterexampleFinder,
     MagmaGenerator,
+    main,
 )
 from src.equation_analyzer import CounterexampleMagma, Equation, parse_equation
 
@@ -497,3 +498,33 @@ class TestOptimalMagmaDiscovery:
             assert actual_count == reported_count, (
                 f"Table {table}: reported {reported_count} but verified {actual_count}"
             )
+
+
+def test_every_size_up_to_the_maximum_is_searched(monkeypatch):
+    """Given a true implication, When searched up to 3, Then sizes 2 and 3 are tried."""
+    sizes = []
+
+    def generate_all(size):
+        sizes.append(size)
+        return []
+
+    monkeypatch.setattr(MagmaGenerator, "generate_all", staticmethod(generate_all))
+    law = parse_equation("x * y = y * x")
+    assert CounterexampleFinder().find_counterexample(law, law, max_size=3) is None
+    assert sizes == [2, 3]
+
+
+@pytest.mark.parametrize(("size", "found", "total"), [(1, 0, 1), (2, 4, 16)])
+def test_command_line_reports_each_classic_pair(monkeypatch, capsys, size, found, total):
+    """
+    Scenario: Search for the four classic counterexamples
+    Given a maximum size
+    When the script runs
+    Then size 1 finds none of them and size 2 finds all four
+    """
+    monkeypatch.setattr("sys.argv", ["counterexample_generator.py", "--size", str(size)])
+    assert main() == 0
+    out = capsys.readouterr().out
+    assert out.count("FOUND size-2 magma") == found
+    assert out.count("no counterexample found (up to size 1)") == 4 - found
+    assert f"Total size-{size} magmas: {total}\n" in out

@@ -66,7 +66,9 @@ class TestWilsonCI:
             sim.wilson_ci(0, -5)
 
     @pytest.mark.unit
-    @pytest.mark.parametrize(("successes", "total"), [(True, True), (0.5, 1.0), (3.0, 10)])
+    @pytest.mark.parametrize(
+        ("successes", "total"), [(True, True), (True, 10), (1, True), (0.5, 1.0), (3.0, 10)]
+    )
     def test_non_int_counts_raise(self, successes, total):
         """An accuracy passed as a float must not become an interval."""
         with pytest.raises(ValueError, match="must be int"):

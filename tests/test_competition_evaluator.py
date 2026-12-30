@@ -5,7 +5,7 @@ Real 22M evaluation tests are marked @pytest.mark.slow.
 """
 
 import json
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 from unittest import mock
 
@@ -106,6 +106,11 @@ class TestEvalResult:
         assert result.accuracy == pytest.approx(1.0)
         assert result.precision == 0.0  # no positive predictions
         assert result.recall == 0.0  # no actual positives
+
+    def test_recall_when_most_true_pairs_are_missed(self):
+        """Given 1 true pair found and 3 missed, When scored, Then recall is 1/4, not 0."""
+        result = EvalResult.from_counts(tp=1, fp=0, tn=0, fn=3, elapsed_seconds=0.1)
+        assert result.recall == pytest.approx(0.25)
 
     def test_from_counts_zero_total(self):
         result = EvalResult.from_counts(tp=0, fp=0, tn=0, fn=0, elapsed_seconds=0.0)
@@ -495,3 +500,27 @@ def test_load_problems_reads_a_single_jsonl_record(tmp_path: Path):
     record = {"hypothesis_id": 1, "target_id": 2, "answer": True}
     path.write_text(json.dumps(record), encoding="utf-8")
     assert _load_problems(path) == [record]
+
+
+def test_elapsed_time_is_a_duration(tmp_path, evaluator):
+    """Given one problem, When evaluated, Then the time is a duration, not a clock reading."""
+    path = tmp_path / "one.jsonl"
+    path.write_text('{"hypothesis_id": 3, "target_id": 1, "answer": true}\n', encoding="utf-8")
+    result = evaluator.evaluate_competition_problems(str(path))
+    assert (result.tp, result.total) == (1, 1)
+    assert 0 <= result.elapsed_seconds < 60
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        EvalResult.from_counts(tp=1, fp=0, tn=0, fn=0, elapsed_seconds=0.1),
+        PredictionResult(prediction=True, phase="P2-collapse", reason="collapse"),
+    ],
+    ids=["evaluation", "prediction"],
+)
+def test_results_cannot_be_changed(result):
+    """Given a result, When a field is set, Then it raises, so that reports stay as measured."""
+    field = fields(result)[0].name
+    with pytest.raises(FrozenInstanceError):
+        setattr(result, field, None)

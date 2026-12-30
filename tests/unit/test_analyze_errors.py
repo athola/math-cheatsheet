@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from analyze_errors import (  # noqa: E402
     ErrorRecord,
     ErrorReport,
     _suggestion_for_phase,
+    main,
 )
 
 from decision_procedure import DecisionProcedure  # noqa: E402
@@ -530,3 +532,67 @@ class TestKnownErrors:
         analyzer = ErrorAnalyzer(proc, oracle, eqs)
         fn_pairs = [(e.h_id, e.t_id) for e in analyzer.collect_errors() if e.error_type == "FN"]
         assert (3, 4) in fn_pairs
+
+    @pytest.mark.unit
+    def test_new_variables_are_recorded(self, eqs: ETPEquations, tmp_path: Path):
+        """
+        Scenario: One missed target has a variable the hypothesis lacks
+        Given a matrix that claims Eq3 implies both Eq4 (no new variable) and Eq5 (one)
+        When collect_errors() is called
+        Then only the second error is marked
+        """
+        path = tmp_path / "new_vars.csv"
+        rows = ["3,-3,-3,-3,-3", "3,3,3,3,3", "3,-3,3,3,3", "3,-3,-3,3,-3", "3,3,3,3,3"]
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        oracle = ImplicationOracle(path)
+        errors = ErrorAnalyzer(DecisionProcedure(eqs, oracle), oracle, eqs).collect_errors()
+        assert {(e.h_id, e.t_id): e.new_vars_in_target for e in errors} == {
+            (3, 4): False,
+            (3, 5): True,
+        }
+        assert {(e.h_depth, e.t_depth) for e in errors} == {(1, 1)}
+        assert {(e.t_id, e.h_vars, e.t_vars) for e in errors} == {(4, 2, 2), (5, 2, 3)}
+
+
+class TestCommandLine:
+    """Feature: Analyze the errors from the command line."""
+
+    ROWS = ("3,-3,-3,-3,-3", "3,3,3,3,3", "3,-3,3,3,-3", "3,-3,-3,3,-3", "3,3,3,3,3")
+
+    @pytest.fixture
+    def run(self, equations_file: Path, tmp_path: Path, monkeypatch, capsys):
+        """Run main() on a matrix with one deliberate error, at (3, 4)."""
+        matrix = tmp_path / "one_error.csv"
+        matrix.write_text("\n".join(self.ROWS) + "\n", encoding="utf-8")
+
+        def _run(*options: str) -> str:
+            argv = ["--equations", str(equations_file), "--oracle", str(matrix), *options]
+            monkeypatch.setattr("sys.argv", ["analyze_errors.py", *argv])
+            main()
+            return capsys.readouterr().out
+
+        return _run
+
+    @pytest.mark.unit
+    def test_full_run_saves_the_report(self, run, tmp_path: Path):
+        """
+        Scenario: Analyze every pair and save the report
+        Given a matrix with one error
+        When the script runs with --output in a new folder
+        Then the error is 100% of its phase and the JSON file holds it
+        """
+        report = tmp_path / "new" / "report.json"
+        out = run("--output", str(report))
+        assert "Analyzing all 25 pairs" in out
+        assert re.search(r" 1 \(100\.0%\)", out)
+        summary = json.loads(report.read_text(encoding="utf-8"))["summary"]
+        assert (summary["total_pairs"], summary["total_errors"]) == (25, 1)
+
+    @pytest.mark.unit
+    def test_sample_run_writes_no_file(self, run, tmp_path: Path):
+        """Given --sample 4, When the script runs, Then it only prints."""
+        before = sorted(tmp_path.iterdir())
+        out = run("--sample", "4")
+        assert "Analyzing 4 random pairs" in out
+        assert "JSON report saved" not in out
+        assert sorted(tmp_path.iterdir()) == before

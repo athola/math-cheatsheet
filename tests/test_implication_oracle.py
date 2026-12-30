@@ -523,3 +523,11 @@ class TestSha256Verification:
         """Default behaviour without kwarg or sidecar must not break loading."""
         oracle = ImplicationOracle(oracle_csv)
         assert oracle.shape == (4, 4)
+
+
+def test_accuracy_of_a_single_pair(tmp_path):
+    """Given a 1x1 matrix, When predicted correctly, Then the accuracy is 1, not 0."""
+    path = tmp_path / "one.csv"
+    path.write_text("3\n", encoding="utf-8")
+    metrics = ImplicationOracle(path).accuracy_of(lambda _h, _t: True)
+    assert (metrics["total"], metrics["accuracy"]) == (1, 1.0)

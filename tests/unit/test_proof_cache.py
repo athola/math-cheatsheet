@@ -107,3 +107,17 @@ def test_the_default_directory_follows_xdg(
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     load_or_prove(LAWS)
     assert len(list((tmp_path / "math-cheatsheet").iterdir())) == 1
+
+
+def test_a_list_of_the_minimum_length_is_stored(runs: list[int], tmp_path: Path):
+    """Given exactly as many laws as the limit, When proven twice, Then it runs once."""
+    for _ in range(2):
+        load_or_prove(LAWS[:2], tmp_path)
+    assert runs == [2]
+
+
+def test_missing_parent_directories_are_created(runs: list[int], tmp_path: Path):
+    """Given a new user without ~/.cache, When laws are proven, Then the result is kept."""
+    for _ in range(2):
+        load_or_prove(LAWS, tmp_path / "home" / ".cache")
+    assert runs == [3]

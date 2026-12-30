@@ -452,3 +452,13 @@ class TestGetCounterexample:
             assert result is magma
         finally:
             del tla_bridge.COUNTEREXAMPLES[(43, 4512)]
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not _HAS_ETP, reason="equations.txt not available")
+@pytest.mark.parametrize(("premises", "recorded"), [([43], 43), ([43, 1], -1)])
+def test_only_a_single_premise_is_recorded(premises: list[int], recorded: int):
+    """Given one or several premises, When refuted, Then only a lone one is named."""
+    result = search_counterexample(premises, 4512, max_size=2)
+    assert result is not None
+    assert result.premise_id == recorded

@@ -56,7 +56,7 @@ counterexamples.
 | Cheatsheet size         | 10,229 / 10,240 bytes |
 | Competition submission  | 9,933 bytes (`competition-v1.txt`) |
 | Equations covered       | 4,694         |
-| Test suite              | about 1,000 tests with the Rust extension and Lean installed, 93% coverage of `src/` |
+| Test suite              | about 1,200 tests with the Rust extension and Lean installed, 95% coverage of `src/` |
 | Lean 4 bridge           | Python → Lean counterexample theorems with `decide` discharge (`src/lean_bridge.py`) |
 
 The oracle labels are the collapse set and the equivalence classes, and

@@ -13,6 +13,8 @@ Acceptance criteria (from #27):
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 import equation_analyzer
@@ -176,3 +178,12 @@ class TestLrDefensiveGuardWhenInvariantBypassed:
         object.__setattr__(good, "left", None)
         with pytest.raises(ValueError, match="OP node must have left and right"):
             good._lr()
+
+
+@pytest.mark.unit
+def test_terms_cannot_be_changed():
+    """Given a term, When its name is set, Then it raises, as terms are dictionary keys."""
+    x = var("x")
+    with pytest.raises(FrozenInstanceError):
+        x.name = "y"
+    assert {x: 1}[var("x")] == 1

@@ -281,3 +281,19 @@ class TestValidateEquationsStats:
         assert result["stats"]["by_property"]["associative"] == 2
         assert result["stats"]["by_property"]["commutative"] == 1
         assert result["stats"]["total"] == 2
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("[associative]", [Property.ASSOCIATIVE]),
+        ("[commutative, associative]", [Property.COMMUTATIVE, Property.ASSOCIATIVE]),
+    ],
+)
+def test_text_properties_are_read_without_the_brackets(tmp_path, field, expected):
+    """Given a property list in brackets, When parsed, Then no property is lost."""
+    path = tmp_path / "equations.txt"
+    path.write_text(f"1 | Test | x | {field}\n", encoding="utf-8")
+    (equation,) = parse_equations(path)
+    assert list(equation.properties) == expected
+    assert (equation.id, equation.name, equation.latex) == (1, "Test", "x")

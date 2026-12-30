@@ -6,6 +6,7 @@ requiring API keys or network access.
 
 import json
 import logging
+import random
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -15,6 +16,7 @@ import pytest
 import llm_evaluator
 from claude_account import ClaudeAccountError
 from config import EVAL_CACHE_VERSION
+from implication_oracle import ImplicationOracle
 from llm_evaluator import (
     DEFAULT_MODEL,
     EvalCache,
@@ -59,17 +61,14 @@ class TestParseVerdict:
         )
         assert parse_verdict(response) is True
 
-    def test_no_verdict_returns_none(self):
-        assert parse_verdict("No verdict here.") is None
-
-    def test_empty_string_returns_none(self):
-        assert parse_verdict("") is None
-
-    def test_verdict_without_value_returns_none(self):
-        assert parse_verdict("VERDICT:\nREASONING: ...") is None
-
-    def test_verdict_with_unexpected_value_returns_none(self):
-        assert parse_verdict("VERDICT: MAYBE\nREASONING: ...") is None
+    @pytest.mark.parametrize(
+        "response",
+        ["No verdict here.", "", "VERDICT:\nREASONING: ...", "VERDICT: MAYBE\nREASONING: ..."],
+        ids=["no-verdict", "empty", "no-value", "unexpected-value"],
+    )
+    def test_reply_without_a_verdict_is_not_an_answer(self, response):
+        """Given a reply that names neither TRUE nor FALSE, When parsed, Then it gives None."""
+        assert parse_verdict(response) is None
 
     def test_multiple_verdict_lines_returns_last(self):
         """A model that quotes the format first gives its answer last."""
@@ -730,16 +729,17 @@ class TestEvaluateWithLLMAPIErrors:
         with pytest.raises(KeyError):
             llm_evaluator.evaluate_with_llm(self._make_problems(), "cs", client=client)
 
-    @pytest.mark.parametrize(("status", "transient"), [(500, True), (503, True), (529, True)])
-    def test_real_sdk_server_errors_are_skipped(self, status: int, transient: bool):
-        self._check_real_sdk_error(status, transient)
-
-    @pytest.mark.parametrize(("status", "transient"), [(429, True), (400, False), (401, False)])
-    def test_real_sdk_client_errors(self, status: int, transient: bool):
-        self._check_real_sdk_error(status, transient)
-
-    def _check_real_sdk_error(self, status: int, transient: bool):
-        """Drive the SDK's own status-to-exception mapping, without a network."""
+    @pytest.mark.parametrize(
+        ("status", "transient"),
+        [(500, True), (503, True), (529, True), (429, True), (400, False), (401, False)],
+    )
+    def test_real_sdk_errors(self, status: int, transient: bool):
+        """
+        Scenario: The SDK maps an HTTP status to its own exception, without a network
+        Given a server that answers with an error status
+        When a problem is evaluated
+        Then a transient error skips the problem and any other ends the run
+        """
         anthropic = pytest.importorskip("anthropic")
         # The SDK's own HTTP client. Not skipped when missing: with the SDK
         # installed, that means the SDK has changed clients again.
@@ -910,3 +910,69 @@ class TestMain:
         assert "Coverage: 1/2" in out
         assert "Accuracy: 100.00% (1/1)" in out
         assert json.loads(run_main.out.read_text())["api_errors"] == 1
+
+    def test_a_correct_false_counts_as_correct(self, run_main, monkeypatch, fake_sdk, capsys):
+        """
+        Scenario: One right and one wrong FALSE verdict
+        Given a false and a true implication
+        When the model answers FALSE to both
+        Then the accuracy is 50% and the tokens of both replies are shown
+        """
+        problems = [
+            {"id": i, "equation_1": "x = y", "equation_2": f"x = x{i}", "answer": i == 2}
+            for i in (1, 2)
+        ]
+        monkeypatch.setattr(llm_evaluator, "generate_problems", lambda *_a: problems)
+        self._use_client(monkeypatch, fake_sdk, [self._reply("VERDICT: FALSE")] * 2)
+        llm_evaluator.main()
+        out = capsys.readouterr().out
+        assert "Accuracy: 50.00% (1/2)" in out
+        assert "Tokens (all time): 2 in + 2 out" in out
+        assert "[1/2] OK " in out
+        assert "[2/2] WRONG " in out
+        result = json.loads(run_main.out.read_text())
+        assert (result["tn"], result["fn"], result["accuracy"]) == (1, 1, 0.5)
+
+
+class TestGenerateProblems:
+    """The problems sent to the model are drawn from the implication matrix."""
+
+    @pytest.fixture
+    def generate(self, equations_file, oracle_csv, tmp_path, monkeypatch):
+        """Use the five shared laws, and leave the global random state alone."""
+        folder = tmp_path / "research" / "data" / "etp"
+        folder.mkdir(parents=True)
+        equations_file.rename(folder / "equations.txt")
+        oracle_csv.rename(folder / "implications.csv")
+        monkeypatch.chdir(tmp_path)
+        state = random.getstate()
+        yield llm_evaluator.generate_problems
+        random.setstate(state)
+
+    def test_problems_carry_the_answer_of_the_matrix(self, generate):
+        """
+        Scenario: Draw normal and hard problems
+        Given five laws and their matrix
+        When 20 normal and 5 hard problems are drawn
+        Then each has its laws, its answer and its difficulty
+        """
+        problems = generate(20, 5)
+        oracle = ImplicationOracle("research/data/etp/implications.csv")
+        laws = Path("research/data/etp/equations.txt").read_text(encoding="utf-8").splitlines()
+        assert [p["id"] for p in problems] == list(range(1, 26))
+        assert [p["difficulty"] for p in problems] == ["normal"] * 20 + ["hard"] * 5
+        for p in problems:
+            h, t = p["equation_1_id"], p["equation_2_id"]
+            assert h != t
+            assert (p["equation_1"], p["equation_2"]) == (laws[h - 1], laws[t - 1])
+            assert p["answer"] is oracle.query(h, t)
+        assert {p["answer"] for p in problems} == {True, False}
+
+    def test_hard_problems_leave_out_the_easy_hypotheses(self, generate):
+        """Given E1 (x = x) and E2 (collapse), When hard ones are drawn, Then neither is used."""
+        pairs = {(p["equation_1_id"], p["equation_2_id"]) for p in generate(0, 40)}
+        assert pairs == {(3, 2), (3, 4), (4, 2), (4, 3)}
+
+    def test_every_run_draws_the_same_problems(self, generate):
+        """Given a fixed seed, When drawn twice, Then the results can be compared."""
+        assert generate(10, 3) == generate(10, 3)
