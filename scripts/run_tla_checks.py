@@ -88,8 +88,10 @@ def run_tlc(
 
     if config:
         cfg_file = TLA_DIR / config
-        if cfg_file.exists():
-            cmd.extend(["-config", str(cfg_file)])
+        # Without its config TLC would not check the properties listed there.
+        if not cfg_file.exists():
+            return TLCResult(module=module, status="error", message=f"File not found: {cfg_file}")
+        cmd.extend(["-config", str(cfg_file)])
 
     cmd.append(str(tla_file))
 
@@ -209,7 +211,10 @@ def print_summary(results: list[TLCResult]) -> int:
             if r.status in ("fail", "error"):
                 print(f"  - {r.module}: {r.message}")
 
-    return 0 if failed == 0 and errors == 0 else 1
+    if passed == 0:
+        print("\nNo module was checked successfully.")
+
+    return 0 if passed > 0 and failed == 0 and errors == 0 else 1
 
 
 def main() -> int:
@@ -245,7 +250,7 @@ def main() -> int:
             }
             for r in results
         ]
-        Path(args.json).write_text(json.dumps(data, indent=2))
+        Path(args.json).write_text(json.dumps(data, indent=2) + "\n")
 
     return print_summary(results)
 

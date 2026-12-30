@@ -224,6 +224,18 @@ All notable changes to this project will be documented in this file.
   when they cannot reach a verdict instead of returning one
 - `explore_magmas` reports the full number of counterexamples and counts
   groups; it had stopped at 100 and always reported 0
+- `generate_lean_proofs` proves that `x = x` does not imply a law, where it
+  wrote a `sorry` stub. `analyze_implication` now returns the counterexample
+  for these pairs. Four laws hold in every two-element magma and keep a stub
+- `counterexample_db` exits 2 on a wrong command line; it printed a message
+  and exited 0. Red flags are listed in alphabetical order, so two reports
+  can be compared
+- `run_tla_checks` reports a missing config file as an error instead of
+  checking the module without its properties, and exits 1 when no module
+  passed
+- `cheatsheet_harness --json` works without naming a cheatsheet; `--json` was
+  read as its path and the check failed. A misspelt angle or option exits 2
+- `formal_validation` no longer divides by zero when it finds no claims
 
 ### Refactored
 - `_detect_determined_operation` collapses four absorption branches via
@@ -244,7 +256,12 @@ All notable changes to this project will be documented in this file.
   result.phase or "P6" in result.phase`) replaced with exact phase
   string assertions. A revert of the P5bc-structural dispatch would
   have silently passed under the previous loose form (#56)
-- Coverage of `src/` is 93%
+- Coverage of `src/` is 95%, and 96% of lines and 93% of branches with the
+  scripts included. Tests now run the command lines of `demo`,
+  `analyze_errors`, `generate_lean_proofs`, `counterexample_generator`,
+  `counterexample_db`, `run_tla_checks` and both validation experiments
+- Lean checks a generated proof file in CI. That test was marked `slow`, and
+  CI leaves slow tests out
 
 ### Documentation
 - The `match_pattern` docstring names non-linearity in the pattern as

@@ -12,6 +12,7 @@ actually-proven theorems and verify the theorem exists in the cited file.
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 from pathlib import Path
 
@@ -158,3 +159,38 @@ def test_committed_report_is_current(fv, tmp_path: Path) -> None:
     validator.save_report(report, tmp_path / "report.json")
     committed = _SCRIPT.with_name("formal_validation_report.json")
     assert (tmp_path / "report.json").read_text() == committed.read_text()
+
+
+class TestMain:
+    """The command line, run on a copy so that the committed report is left alone."""
+
+    CHEATSHEET = "KNOWN FALSE IMPLICATIONS\n### Idempotence => Commutativity 80%\n"
+
+    @pytest.fixture
+    def project(self, fv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        script = tmp_path / "experiments" / "validation" / "formal_validation.py"
+        script.parent.mkdir(parents=True)
+        (tmp_path / "cheatsheet").mkdir()
+        monkeypatch.setattr(fv, "__file__", str(script))
+        return tmp_path
+
+    @pytest.mark.parametrize(
+        ("cheatsheet", "total", "percentage"),
+        [(CHEATSHEET, 1, "0.0%"), ("no claims here\n", 0, "n/a")],
+        ids=["one-claim", "no-claims"],
+    )
+    def test_writes_the_report(self, fv, project, capsys, cheatsheet, total, percentage) -> None:
+        """
+        Scenario: Validate a cheatsheet with and without formal claims
+        Given a project without Lean or TLA+ files
+        When the script runs
+        Then it exits 0, reports the coverage and writes the report
+        """
+        (project / "cheatsheet" / "v1.txt").write_text(cheatsheet, encoding="utf-8")
+        assert fv.main() == 0
+        out = capsys.readouterr().out
+        assert f"Total claims: {total}\n" in out
+        assert f"Lean verified: 0 ({percentage})" in out
+        assert f"TLA+ verified: 0 ({percentage})" in out
+        report = project / "experiments" / "validation" / "formal_validation_report.json"
+        assert json.loads(report.read_text(encoding="utf-8"))["summary"]["not_verified"] == total

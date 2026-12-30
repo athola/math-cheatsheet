@@ -8,6 +8,8 @@ Feature: Automated TLA+ model checking
 
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -17,13 +19,44 @@ import pytest
 # Add scripts to path for import
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
 
+import run_tla_checks  # noqa: E402
 from run_tla_checks import (  # noqa: E402
     TLCResult,
     find_tla_tools,
     parse_tlc_output,
     print_summary,
+    run_all_checks,
     run_tlc,
 )
+
+PASS_OUTPUT = (
+    "Model checking completed. No error has been found.\n"
+    "4 states generated, 2 distinct states found.\n"
+)
+
+
+@pytest.fixture
+def specs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder with one module and its config, and a jar that is never run."""
+    (tmp_path / "Spec.tla").write_text("---- MODULE Spec ----\n====\n", encoding="utf-8")
+    (tmp_path / "Spec.cfg").write_text("SPECIFICATION Spec\n", encoding="utf-8")
+    monkeypatch.setattr(run_tla_checks, "TLA_DIR", tmp_path)
+    monkeypatch.setattr(run_tla_checks, "find_tla_tools", lambda: tmp_path / "tla2tools.jar")
+    monkeypatch.setattr(run_tla_checks, "MODULES_TO_CHECK", [("Spec", "Spec.cfg")])
+    return tmp_path
+
+
+@pytest.fixture
+def java(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Record each command and answer like a successful TLC run."""
+    commands: list[list[str]] = []
+
+    def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=PASS_OUTPUT, stderr="")
+
+    monkeypatch.setattr(run_tla_checks.subprocess, "run", run)
+    return commands
 
 
 class TestTLCOutputParsing:
@@ -143,6 +176,92 @@ class TestTLCRunnerIntegration:
         assert result.status == "error"
         assert "timeout" in result.message.lower()
 
+    @pytest.mark.unit
+    def test_the_config_is_passed_to_tlc(self, specs: Path, java: list[list[str]]):
+        """
+        Scenario: A module is checked with its config
+        Given a module and a config that both exist
+        When run_tlc is called
+        Then TLC gets both paths and its state counts are returned
+        """
+        result = run_tlc("Spec", config="Spec.cfg")
+        assert java[0][-3:] == ["-config", str(specs / "Spec.cfg"), str(specs / "Spec.tla")]
+        assert (result.status, result.states_found, result.distinct_states) == ("pass", 4, 2)
+
+    @pytest.mark.unit
+    def test_a_missing_config_is_an_error(self, specs: Path, java: list[list[str]]):
+        """
+        Scenario: The registered config was renamed
+        Given a config name with no file
+        When run_tlc is called
+        Then it reports the missing file instead of checking without its properties
+        """
+        result = run_tlc("Spec", config="Gone.cfg")
+        assert result.status == "error"
+        assert "Gone.cfg" in result.message
+        assert java == []
+
+    @pytest.mark.unit
+    def test_missing_java_is_an_error(self, specs: Path, monkeypatch: pytest.MonkeyPatch):
+        """Given no java on PATH, When run_tlc is called, Then the message says so."""
+
+        def run(*_args: object, **_kwargs: object) -> None:
+            raise FileNotFoundError("java")
+
+        monkeypatch.setattr(run_tla_checks.subprocess, "run", run)
+        result = run_tlc("Spec")
+        assert (result.status, result.message) == ("error", "Java not found in PATH")
+
+    @pytest.mark.unit
+    def test_output_without_counts_reports_zero_states(self):
+        """Given TLC output without state counts, When parsed, Then both counts are 0."""
+        result = parse_tlc_output("Spec", "Error: parse error\n", returncode=1, elapsed=0.1)
+        assert (result.states_found, result.distinct_states) == (0, 0)
+        assert run_tlc("Spec").distinct_states == 0
+
+
+class TestCommandLine:
+    """Feature: One command checks every registered module."""
+
+    @pytest.mark.unit
+    def test_verbose_run_shows_each_module_and_command(
+        self, specs: Path, java: list[list[str]], capsys: pytest.CaptureFixture[str]
+    ):
+        """Given one module, When run verbosely, Then the command and verdict are shown."""
+        results = run_all_checks(verbose=True)
+        out = capsys.readouterr().out
+        assert [r.status for r in results] == ["pass"]
+        assert "Checking Spec..." in out
+        assert "Running: java" in out
+        assert "[OK] Spec: All properties verified" in out
+
+    @pytest.mark.unit
+    def test_json_report(self, specs: Path, java: list[list[str]], monkeypatch: pytest.MonkeyPatch):
+        """
+        Scenario: Save the results
+        Given a passing module
+        When the script runs with --json
+        Then it exits 0 and the file holds the result, ending in a newline
+        """
+        report = specs / "report.json"
+        monkeypatch.setattr("sys.argv", ["run_tla_checks.py", "--json", str(report)])
+        assert run_tla_checks.main() == 0
+        text = report.read_text(encoding="utf-8")
+        (entry,) = json.loads(text)
+        assert (entry["module"], entry["status"]) == ("Spec", "pass")
+        assert (entry["states"], entry["distinct_states"]) == (4, 2)
+        assert text.endswith("]\n")
+
+    @pytest.mark.unit
+    def test_missing_tools_exit_one(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        """Given no jar, When the script runs, Then it exits 1 and says how to get it."""
+        monkeypatch.setattr(run_tla_checks, "find_tla_tools", lambda: None)
+        monkeypatch.setattr("sys.argv", ["run_tla_checks.py"])
+        assert run_tla_checks.main() == 1
+        assert "setup_tla_tools.sh" in capsys.readouterr().out
+
 
 class TestSummaryReport:
     """Feature: Generate summary reports from TLC results."""
@@ -190,6 +309,34 @@ class TestSummaryReport:
             TLCResult(module="Model", status="skip", elapsed_seconds=0.0, message="No tools"),
         ]
         assert print_summary(results) == 0
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "results",
+        [[], [TLCResult(module="Magma", status="skip", message="No tools")]],
+        ids=["no-modules", "all-skipped"],
+    )
+    def test_nothing_checked_is_not_a_success(
+        self, results: list[TLCResult], capsys: pytest.CaptureFixture[str]
+    ):
+        """
+        Scenario: No module was checked
+        Given results without a single pass
+        When print_summary is called
+        Then it returns 1, so an empty run cannot turn CI green
+        """
+        assert print_summary(results) == 1
+        assert "No module was checked successfully" in capsys.readouterr().out
+
+    @pytest.mark.unit
+    def test_failed_modules_are_only_listed_when_there_are_any(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        """Given a clean run and a failed one, When summarised, Then only one lists failures."""
+        print_summary([TLCResult(module="Good", status="pass")])
+        assert "Failed modules" not in capsys.readouterr().out
+        print_summary([TLCResult(module="Bad", status="fail", message="violated")])
+        assert "Failed modules:\n  - Bad: violated" in capsys.readouterr().out
 
 
 class TestToolDiscovery:

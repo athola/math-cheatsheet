@@ -288,10 +288,9 @@ def main():
     print("FORMAL VALIDATION SUMMARY")
     print("=" * 60)
     print(f"Total claims: {report.total_claims}")
-    lean_pct = report.lean_verified / report.total_claims * 100
-    tla_pct = report.tla_verified / report.total_claims * 100
-    print(f"Lean verified: {report.lean_verified} ({lean_pct:.1f}%)")
-    print(f"TLA+ verified: {report.tla_verified} ({tla_pct:.1f}%)")
+    for label, verified in (("Lean", report.lean_verified), ("TLA+", report.tla_verified)):
+        share = f"{verified / report.total_claims:.1%}" if report.total_claims else "n/a"
+        print(f"{label} verified: {verified} ({share})")
     print(f"Both verified: {report.both_verified}")
     print(f"Not verified: {report.not_verified}")
 

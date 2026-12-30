@@ -16,7 +16,10 @@ import pytest
 from src.cheatsheet_harness import (
     KNOWN_PROBLEMS,
     MAX_CHEATSHEET_BYTES,
+    AccuracyResult,
     HarnessReport,
+    StructureResult,
+    _print_accuracy,
     load_training_set,
     main,
     print_report,
@@ -588,6 +591,35 @@ class TestMainCli:
         assert "compliance" in captured.out
 
     @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "argv",
+        [["compliance", "--json"], ["--json", "compliance"], ["compliance", "--json", None]],
+        ids=["last", "first", "middle"],
+    )
+    def test_json_is_never_read_as_the_cheatsheet(self, argv, capsys):
+        """
+        Scenario: Ask for JSON without naming a cheatsheet
+        Given --json before, between or after the other arguments
+        When the harness runs
+        Then it checks the final cheatsheet and ends with the JSON report
+        """
+        assert main([arg or str(FINAL_PATH) for arg in argv]) == 0
+        out = capsys.readouterr().out
+        report = json.loads(out[out.index("{") :])
+        assert report["all_passed"] is True
+        assert report["compliance"]["path"] == str(FINAL_PATH)
+        assert report["accuracy"] is None
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("argv", [["acuracy"], ["compliance", "--jsn"]])
+    def test_wrong_usage_exits_two(self, argv, capsys):
+        """Given a misspelt argument, When the harness runs, Then it names it and exits 2."""
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 2
+        assert argv[-1] in capsys.readouterr().err
+
+    @pytest.mark.unit
     def test_main_default_args(self):
         """main() with no args uses defaults."""
         ret = main([])
@@ -670,3 +702,19 @@ class TestLoadTrainingSet:
     def test_validate_accuracy_falls_back_to_curated_problems(self, tmp_path):
         result = validate_accuracy(use_training_set=True, training_set_path=tmp_path / "absent")
         assert result.total == len(KNOWN_PROBLEMS)
+
+
+class TestResultDefaultsAndReport:
+    """
+    Feature: A result only passes once a validator says so.
+    """
+
+    def test_structure_result_starts_as_failed(self):
+        """Given a new result, When nothing was checked yet, Then it has not passed."""
+        assert StructureResult(path="cs.txt").passed is False
+
+    def test_phase_accuracy_counts_wrong_answers(self, capsys):
+        """Given 3 right and 1 wrong in a phase, When printed, Then it shows 3/4."""
+        result = AccuracyResult(by_phase={"P1": {"correct": 3, "incorrect": 1}})
+        _print_accuracy(result)
+        assert "P1: 3/4 (75%)" in capsys.readouterr().out

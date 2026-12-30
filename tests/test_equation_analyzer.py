@@ -726,3 +726,18 @@ class TestFrozenAnalysisRecords:
         m = CounterexampleMagma("L", 2, [[0, 1], [1, 0]], ["test"])  # type: ignore[arg-type]
         assert m.table == ((0, 1), (1, 0))
         assert m.properties == ("test",)
+
+
+@pytest.mark.parametrize("target", ["x = y", "x * y = y * x", "x * y = x", "x = x * (x * x)"])
+def test_a_tautology_is_refuted_with_a_witness(target):
+    """
+    Scenario: The hypothesis x = x says nothing
+    Given a target that some two-element magma violates
+    When the implication is analyzed
+    Then that magma is returned, so that Lean can check the verdict
+    """
+    law = parse_equation(target)
+    result = analyze_implication(parse_equation("x = x"), law)
+    assert result.verdict is ImplicationVerdict.FALSE
+    assert result.counterexample is not None
+    assert not result.counterexample.satisfies(law)

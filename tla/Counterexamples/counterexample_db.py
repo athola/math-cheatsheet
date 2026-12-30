@@ -6,9 +6,9 @@ Stores and analyzes counterexamples found by TLA+ exploration.
 Provides queries for cheatsheet generation.
 """
 
+import argparse
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
@@ -153,7 +153,7 @@ class CounterexampleDatabase:
             "implication": f"E{premise_id} => E{conclusion_id}",
             "status": status,
             "counterexample_count": count,
-            "red_flags": list(red_flags),
+            "red_flags": sorted(red_flags),
             "recommendation": self._get_recommendation(status, red_flags)
         }
 
@@ -164,9 +164,9 @@ class CounterexampleDatabase:
                 " implication holds: search small magmas or prove it."
             )
         elif status == "very_likely_false":
-            return f"Very unlikely to be true. Red flags: {', '.join(red_flags)}"
+            return f"Very unlikely to be true. Red flags: {', '.join(sorted(red_flags))}"
         elif status == "likely_false":
-            return f"Unlikely to be true. Check for: {', '.join(red_flags)}"
+            return f"Unlikely to be true. Check for: {', '.join(sorted(red_flags))}"
         else:
             return "Needs further verification. Check small magmas first."
 
@@ -184,36 +184,35 @@ class CounterexampleDatabase:
         return {
             "total_counterexamples": total,
             "unique_implications": len(implications),
-            "red_flag_frequencies": flag_counts
+            "red_flag_frequencies": dict(sorted(flag_counts.items()))
         }
 
 
-def main():
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Query the counterexample database")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("stats", help="count records, implications and red flags")
+    for name, text in (
+        ("search", "count the counterexamples to an implication"),
+        ("report", "print the cheatsheet entry of an implication"),
+    ):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("premise_id", type=int)
+        command.add_argument("conclusion_id", type=int)
+    args = parser.parse_args()
+
     db = CounterexampleDatabase()
-
-    if len(sys.argv) < 2:
-        print("Usage: python counterexample_db.py <command>")
-        print("Commands: stats, search <premise_id> <conclusion_id>, report <premise_id> <conclusion_id>")
-        return
-
-    command = sys.argv[1]
-
-    if command == "stats":
-        stats = db.get_statistics()
-        print(json.dumps(stats, indent=2))
-
-    elif command == "search" and len(sys.argv) >= 4:
-        p_id, c_id = int(sys.argv[2]), int(sys.argv[3])
-        examples = db.get_counterexamples(p_id, c_id)
-        print(f"Found {len(examples)} counterexamples for E{p_id} => E{c_id}")
-
-    elif command == "report" and len(sys.argv) >= 4:
-        p_id, c_id = int(sys.argv[2]), int(sys.argv[3])
-        entry = db.generate_cheatsheet_entry(p_id, c_id)
-        print(json.dumps(entry, indent=2))
-
+    if args.command == "stats":
+        print(json.dumps(db.get_statistics(), indent=2))
+    elif args.command == "search":
+        examples = db.get_counterexamples(args.premise_id, args.conclusion_id)
+        print(
+            f"Found {len(examples)} counterexamples for"
+            f" E{args.premise_id} => E{args.conclusion_id}"
+        )
     else:
-        print("Unknown command or missing arguments")
+        entry = db.generate_cheatsheet_entry(args.premise_id, args.conclusion_id)
+        print(json.dumps(entry, indent=2))
 
 
 if __name__ == "__main__":

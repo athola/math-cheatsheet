@@ -199,7 +199,7 @@ Cheatsheet: "Red flag: Non-commutative operation ⇒ E₁ ⇒ commutativity FALS
 ### TLA+ Specifications
 - `tla/MagmaSpecifications/*.tla` (core specs)
 - `tla/Counterexamples/CounterexampleExplorer.tla` (236 lines)
-- `tla/Counterexamples/counterexample_db.py` (244 lines)
+- `tla/Counterexamples/counterexample_db.py`
 
 ### Python ↔ Lean Tooling (v0.2.2)
 - `src/lean_bridge.py`:

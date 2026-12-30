@@ -226,8 +226,12 @@ def analyze_implication(h: Equation, t: Equation) -> AnalysisResult:
         return AnalysisResult(ImplicationVerdict.TRUE, "Phase 1c", "Hypothesis is collapse law")
 
     if _is_tautology(h):
+        witnesses = h.size_2_models - t.size_2_models
         return AnalysisResult(
-            ImplicationVerdict.FALSE, "Phase 1e", "Hypothesis is tautology, T is not"
+            ImplicationVerdict.FALSE,
+            "Phase 1e",
+            "Hypothesis is tautology, T is not",
+            ALL_SIZE_2_MAGMAS[min(witnesses)] if witnesses else None,
         )
 
     # Phase 5: H fixes the operation completely, so one magma settles T.

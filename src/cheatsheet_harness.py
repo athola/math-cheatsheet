@@ -8,14 +8,15 @@ Validates cheatsheets from five angles:
 5. Competition — evaluation prompt format simulation
 
 Usage:
-    python -m src.cheatsheet_harness [ANGLE] [CHEATSHEET_PATH]
-    python -m src.cheatsheet_harness compliance cheatsheet/v3.txt
+    python -m src.cheatsheet_harness [ANGLE] [CHEATSHEET_PATH] [--json]
+    python -m src.cheatsheet_harness compliance cheatsheet/v2.txt
     python -m src.cheatsheet_harness all cheatsheet/final.txt
     python -m src.cheatsheet_harness regression
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import sys
@@ -572,13 +573,15 @@ def validate_competition(
 # ---------------------------------------------------------------------------
 
 
+ANGLES = ("compliance", "structure", "accuracy", "regression", "competition")
+
+
 def run_harness(
     cheatsheet_path: Path,
     angles: list[str] | None = None,
 ) -> HarnessReport:
     """Run the full validation harness or selected angles."""
-    all_angles = {"compliance", "structure", "accuracy", "regression", "competition"}
-    angles_set = all_angles if angles is None else set(angles) & all_angles
+    angles_set = set(ANGLES) if angles is None else set(angles) & set(ANGLES)
 
     report = HarnessReport()
 
@@ -717,20 +720,21 @@ def print_report(report: HarnessReport) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
-    args = argv if argv is not None else sys.argv[1:]
+    parser = argparse.ArgumentParser(
+        prog="cheatsheet_harness", description="Validate a cheatsheet from five angles"
+    )
+    parser.add_argument("angle", nargs="?", default="all", choices=("all", *ANGLES))
+    parser.add_argument("cheatsheet", nargs="?", type=Path, default=CHEATSHEET_DIR / "final.txt")
+    parser.add_argument("--json", action="store_true", help="also print the report as JSON")
+    # Intermixed, so that --json may stand between the other two.
+    args = parser.parse_intermixed_args(argv)
 
-    angle = args[0] if args else "all"
-    cheatsheet = args[1] if len(args) > 1 else str(CHEATSHEET_DIR / "final.txt")
-    path = Path(cheatsheet)
-
-    angles = None if angle == "all" else [angle]
-
-    report = run_harness(path, angles)
+    report = run_harness(args.cheatsheet, None if args.angle == "all" else [args.angle])
     print_report(report)
 
     # JSON output to stdout for machine consumption / piping, appended after the
     # human-readable report.
-    if "--json" in args:
+    if args.json:
         # Serialize with fallback for non-serializable fields
         def _ser(obj):
             if hasattr(obj, "__dict__"):
