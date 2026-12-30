@@ -93,7 +93,9 @@ def test_fresh_download_can_be_loaded_by_the_oracle(server: dict):
     assert ImplicationOracle(matrix_path()).query(1, 2) is False
     assert (dl.ETP_DIR / "equations.txt").read_text() == EQUATIONS
     assert not (dl.DATA_DIR / "equations.txt").exists(), "nothing reads a second copy"
-    assert json.loads((dl.DATA_DIR / "equations_summary.json").read_text())["total_equations"] == 2
+    summary = (dl.DATA_DIR / "equations_summary.json").read_text()
+    assert json.loads(summary)["total_equations"] == 2
+    assert summary.endswith("}\n"), "a pre-commit hook rejects a file without a final newline"
 
 
 @pytest.mark.unit

@@ -178,6 +178,7 @@ class TestMainIntegration:
         assert rc == 0
         assert out_path.exists()
 
+        assert out_path.read_text(encoding="utf-8").endswith("}\n")
         result = json.loads(out_path.read_text(encoding="utf-8"))
         assert result["n"] == 3
         assert result["seed"] == 1

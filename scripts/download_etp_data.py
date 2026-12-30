@@ -175,7 +175,7 @@ def write_summary(equations_path: Path, dest: Path) -> None:
         "first_5": equations[:5],
         "last_5": equations[-5:],
     }
-    write_atomic(dest, json.dumps(summary, indent=2))
+    write_atomic(dest, json.dumps(summary, indent=2) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
