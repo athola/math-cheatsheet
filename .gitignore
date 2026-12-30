@@ -65,6 +65,9 @@ skills/
 # Ephemeral planning docs
 docs/plans/
 
+# Archived docs: files already committed stay tracked, new ones are ignored
+docs/archive/
+
 # Lean 4 / Lake build artifacts
 lean/.lake/
 

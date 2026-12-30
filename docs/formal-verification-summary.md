@@ -267,4 +267,4 @@ make validate-formal
 1. **Lean Documentation**: https://leanprover.github.io/
 2. **TLA+ Specification Language**: https://lamport.azurewebsites.net/tla/tla.html
 3. **Mathlib**: https://github.com/leanprover-community/mathlib4
-4. **Competition rules**: [competition-rules-analysis.md](competition-rules-analysis.md)
+4. **Competition rules**: [competition-rules-analysis.md](archive/competition-rules-analysis.md)

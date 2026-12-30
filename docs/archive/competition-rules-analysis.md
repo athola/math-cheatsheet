@@ -5,7 +5,7 @@
 **Status**: Complete
 
 > **Planning record from March 2026.** The open questions and next
-> steps were not updated afterwards. For current results see the [README](../README.md#status).
+> steps were not updated afterwards. For current results see the [README](../../README.md#status).
 
 ---
 

@@ -5,7 +5,7 @@
 **Deadline**: April 20, 2026
 
 > **Planning record from March 2026.** The checkboxes and projections were not
-> updated afterwards. For current results see the [README](../README.md#status).
+> updated afterwards. For current results see the [README](../../README.md#status).
 
 ## Overview
 

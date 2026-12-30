@@ -268,8 +268,9 @@ All notable changes to this project will be documented in this file.
   specification, and the theorems in `lean/`. They quoted code that did
   not exist, coverage figures and red-flag percentages with no source
 - `lean/README.md` explains the modules and how to check the proofs
-- The planning documents from March 2026 are marked as historical, and
-  their wrong file names and matrix statistics are corrected
+- The planning documents from March 2026 are marked as historical and moved
+  to `docs/archive/`, and their wrong file names and matrix statistics are
+  corrected. Git ignores new files in that folder
 - The Claude commands measure accuracy instead of quoting old figures, and
   get the implication matrix with `make download-etp`
 - The `match_pattern` docstring names non-linearity in the pattern as

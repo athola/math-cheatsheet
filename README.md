@@ -311,13 +311,13 @@ change. The `slow` full-matrix tests run locally only.
 
 ## Documentation
 
-- [Specification](docs/specification.md): cheatsheet requirements
+- [Specification](docs/archive/specification.md): cheatsheet requirements
   and acceptance criteria
-- [Competition rules analysis](docs/competition-rules-analysis.md):
+- [Competition rules analysis](docs/archive/competition-rules-analysis.md):
   constraints and open questions at the start
 - [Formal verification summary](docs/formal-verification-summary.md):
   what Lean 4 and TLA+ check here, and what they do not
-- [Project brief](docs/project-brief.md): origin, scope, and success
+- [Project brief](docs/archive/project-brief.md): origin, scope, and success
   criteria
 - [Lessons learned](docs/lessons-learned.md): what went wrong and what
   changed as a result
