@@ -63,6 +63,12 @@ All notable changes to this project will be documented in this file.
   slowing the corpus (#59)
 
 ### Changed
+- All dependencies updated. Minimum versions now match what is tested,
+  because `pip` ignores `uv.lock`. New majors: `anthropic` 2, `openai` 3,
+  `mypy` 2, PyO3 0.30, Lean and mathlib 4.37.1, and v7 of the checkout and
+  setup-python actions. Rust 1.88 or newer is needed to run the Rust tests
+- CI installs the `llm` extra for the Python tests, so the error handling
+  of `llm_evaluator` is checked against the real SDK
 - `evaluate_with_llm` raises `OSError` instead of calling `sys.exit`
   when the SDK or `ANTHROPIC_API_KEY` is missing;
   the CLI `main()` translates the exception to a process exit so

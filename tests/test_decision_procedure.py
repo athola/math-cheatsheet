@@ -440,7 +440,8 @@ class TestFullMatrixAccuracy:
     """
 
     @pytest.fixture(scope="class")
-    def full_proc(self) -> DecisionProcedure:
+    @classmethod
+    def full_proc(cls) -> DecisionProcedure:
         eqs_path = DATA_DIR / "equations.txt"
         csv_path = DATA_DIR / "implications.csv"
         if not eqs_path.exists() or not csv_path.exists():
@@ -450,7 +451,8 @@ class TestFullMatrixAccuracy:
         return DecisionProcedure(eqs, oracle)
 
     @pytest.fixture(scope="class")
-    def result(self, full_proc: DecisionProcedure) -> dict[str, object]:
+    @classmethod
+    def result(cls, full_proc: DecisionProcedure) -> dict[str, object]:
         return full_proc.evaluate()
 
     def test_accuracy_at_least_90_percent(self, result: dict[str, object]):
@@ -477,7 +479,8 @@ class TestCompetitionProblems:
     """
 
     @pytest.fixture(scope="class")
-    def competition_data(self) -> list[dict]:
+    @classmethod
+    def competition_data(cls) -> list[dict]:
         problems_path = DATA_DIR / "competition" / "synthetic_problems.json"
         if not problems_path.exists():
             pytest.skip("Competition data not available")
@@ -485,7 +488,8 @@ class TestCompetitionProblems:
             return json.load(f)
 
     @pytest.fixture(scope="class")
-    def full_proc(self) -> DecisionProcedure:
+    @classmethod
+    def full_proc(cls) -> DecisionProcedure:
         eqs_path = DATA_DIR / "equations.txt"
         csv_path = DATA_DIR / "implications.csv"
         if not eqs_path.exists() or not csv_path.exists():

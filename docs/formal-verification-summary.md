@@ -14,7 +14,7 @@ This document describes the formal verification methodology used to create and v
 
 ## Tools and Infrastructure
 
-### Lean 4 (v4.28.0)
+### Lean 4 (v4.37.1)
 
 **Purpose**: Formal proof verification for true implications
 
@@ -31,7 +31,7 @@ curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf 
 - `lean/EquationalTheories/Core.lean` - Core equational theory definitions
 - `lean/EquationalTheories/Implication.lean` - Implication verification workflows
 - `lean/EquationalTheories/Basic.lean` - Basic magma structures
-- `lean/.lake/packages/mathlib/` - Mathlib v4.28.0 dependency
+- `lean/.lake/packages/mathlib/` - Mathlib v4.37.1 dependency
 
 **Key Definitions**:
 ```lean

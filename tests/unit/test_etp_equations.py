@@ -395,7 +395,8 @@ class TestQueryTiming:
     """
 
     @pytest.fixture(scope="class")
-    def oracle(self, etp_dataset):
+    @classmethod
+    def oracle(cls, etp_dataset):
         return etp_dataset.oracle
 
     @pytest.mark.unit
@@ -499,7 +500,8 @@ class TestETPDataset:
     """
 
     @pytest.fixture(scope="class")
-    def dataset(self, etp_dataset):
+    @classmethod
+    def dataset(cls, etp_dataset):
         return etp_dataset
 
     @pytest.mark.unit
@@ -562,7 +564,8 @@ class TestOracleClassificationCompleteness:
     """
 
     @pytest.fixture(scope="class")
-    def oracle(self, etp_dataset):
+    @classmethod
+    def oracle(cls, etp_dataset):
         return etp_dataset.oracle
 
     @pytest.mark.unit

@@ -715,10 +715,13 @@ class TestEvaluateWithLLMAPIErrors:
     def _check_real_sdk_error(self, status: int, transient: bool):
         """Drive the SDK's own status-to-exception mapping, without a network."""
         anthropic = pytest.importorskip("anthropic")
-        httpx = pytest.importorskip("httpx")
-        transport = httpx.MockTransport(lambda _req: httpx.Response(status, json={}))
+        # The SDK's own HTTP client. Not skipped when missing: with the SDK
+        # installed, that means the SDK has changed clients again.
+        import httpx2
+
+        transport = httpx2.MockTransport(lambda _req: httpx2.Response(status, json={}))
         client = anthropic.Anthropic(
-            api_key="test", max_retries=0, http_client=httpx.Client(transport=transport)
+            api_key="test", max_retries=0, http_client=httpx2.Client(transport=transport)
         )
         if transient:
             result = llm_evaluator.evaluate_with_llm(self._make_problems(), "cs", client=client)

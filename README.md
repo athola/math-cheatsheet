@@ -117,8 +117,8 @@ larger ones.
 |-----------|----------------|---------------------------------|
 | Python    | >=3.12         | core pipeline, cheatsheet harness |
 | `uv`      | latest         | dependency management           |
-| Rust      | stable (1.75+) | `magma_core` PyO3 extension     |
-| Lean 4    | via `elan`, mathlib v4.28.0 | formal proofs (`make lean-check`) |
+| Rust      | stable (1.88+) | `magma_core` PyO3 extension     |
+| Lean 4    | via `elan`, mathlib v4.37.1 | formal proofs (`make lean-check`) |
 | TLA+ tools | `tla2tools.jar` (Java 17+) | model checking (`make tla-check`) |
 
 Rust, Lean, and TLA+ are only required for the matching

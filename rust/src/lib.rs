@@ -503,7 +503,7 @@ fn count_properties_parallel(py: Python<'_>, size: u8) -> PyResult<PropertyCount
     let a_monoid = AtomicU64::new(0);
     let a_group = AtomicU64::new(0);
 
-    py.allow_threads(|| {
+    py.detach(|| {
         (0..total).into_par_iter().for_each_init(
             || vec![0u8; cells],
             |table, i| {
