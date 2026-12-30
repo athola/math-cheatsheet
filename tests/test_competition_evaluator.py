@@ -5,11 +5,14 @@ Real 22M evaluation tests are marked @pytest.mark.slow.
 """
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 import competition_evaluator as ce
+import decision_procedure
 from competition_evaluator import (
     ComparisonReport,
     CompetitionEvaluator,
@@ -244,6 +247,65 @@ class TestEvaluateByCategory:
 
 
 # ---------------------------------------------------------------------------
+# Large matrices are scored on all cores
+# ---------------------------------------------------------------------------
+
+
+def test_parallel_scoring_gives_the_same_results(
+    evaluator: CompetitionEvaluator, monkeypatch: pytest.MonkeyPatch
+):
+    def untimed(scores: tuple[EvalResult, dict[str, EvalResult]]):
+        overall, categories = scores
+        return (
+            replace(overall, elapsed_seconds=0.0),
+            {name: replace(r, elapsed_seconds=0.0) for name, r in categories.items()},
+        )
+
+    serial = untimed(evaluator.evaluate_matrix_with_categories())
+    assert 0 < serial[0].tp < serial[0].total
+    monkeypatch.setattr(decision_procedure, "_PARALLEL_FROM", 1)
+    with mock.patch.object(
+        ce, "ProcessPoolExecutor", wraps=decision_procedure.ProcessPoolExecutor
+    ) as pool:
+        assert untimed(evaluator.evaluate_matrix_with_categories()) == serial
+    pool.assert_called_once()
+
+
+def test_competition_mode_fails_when_there_are_no_problem_files(
+    equations_file: Path, oracle_csv: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(tmp_path)
+    argv = ["x", "--mode", "competition"]
+    argv += ["--equations", str(equations_file), "--oracle", str(oracle_csv)]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit, match="No usable problem files"):
+        ce.main()
+
+
+def test_competition_mode_skips_a_saved_error_page(
+    equations_file: Path,
+    oracle_csv: Path,
+    competition_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """A failed download leaves the server's message where the problems should be."""
+    folder = tmp_path / "research" / "data" / "etp" / "competition"
+    folder.mkdir(parents=True)
+    (folder / "normal.jsonl").write_text("Invalid username or password.\n", encoding="utf-8")
+    competition_file.rename(folder / "hard.jsonl")
+    monkeypatch.chdir(tmp_path)
+    argv = ["x", "--mode", "competition"]
+    argv += ["--equations", str(equations_file), "--oracle", str(oracle_csv)]
+    monkeypatch.setattr("sys.argv", argv)
+    ce.main()
+    out = capsys.readouterr().out
+    assert "Skipped" in out and "normal.jsonl is not a problem file" in out
+    assert "Total pairs:  5" in out
+
+
+# ---------------------------------------------------------------------------
 # compare_versions
 # ---------------------------------------------------------------------------
 
@@ -363,6 +425,20 @@ class TestScoring:
 
     def test_category_counts(self, evaluator: CompetitionEvaluator, stub: _StubProcedure):
         assert _counts(evaluator.evaluate_by_category()["collapse"]) == (1, 0, 0, 4)
+
+    def test_overall_time_is_the_time_waited(
+        self,
+        evaluator: CompetitionEvaluator,
+        stub: _StubProcedure,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Rows scored at the same time must not have their times added up."""
+        ticks = iter(range(1000))
+        monkeypatch.setattr(ce.time, "time", lambda: float(next(ticks)))
+        overall, categories = evaluator.evaluate_matrix_with_categories()
+        # Five rows of two readings each, between a first and a last reading.
+        assert overall.elapsed_seconds == 11.0
+        assert sum(r.elapsed_seconds for r in categories.values()) == 5.0
 
     def test_competition_counts(
         self, evaluator: CompetitionEvaluator, stub: _StubProcedure, competition_file: Path
