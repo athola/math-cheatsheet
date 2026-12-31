@@ -11,7 +11,7 @@ write a cheatsheet of at most 10,240 bytes for a model that has no internet
 access or calculator. Stage 1 closed on April 20, 2026. The laws and the known
 answers come from the [Equational Theories Project][etp].
 
-Current version: `0.2.2` ([changelog](CHANGELOG.md))
+Current version: `0.3.0` ([changelog](CHANGELOG.md))
 
 ## Example
 

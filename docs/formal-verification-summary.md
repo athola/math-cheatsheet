@@ -183,7 +183,7 @@ its percentages understate coverage. For the current cheatsheet, run
 ### TLA+ Specifications
 - `tla/MagmaSpecifications/Size2Check.tla`, configured by `Size2Check.cfg`
 
-### Python ↔ Lean Tooling (v0.2.2)
+### Python ↔ Lean Tooling (v0.3.0)
 - `src/lean_bridge.py`:
   - `counterexample_to_lean_theorem`: emit a theorem
     `¬ (H_prop → T_prop) := by decide` over the synthesised

@@ -4,7 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-## [0.2.2] - 2026-05-06
+## [0.3.0] - 2026-12-30
+
+Version 0.2.2 was never released, and its changes are included here.
+
+**Before you upgrade from 0.2.1:**
+
+- Replace `lean_bridge.counterexample_to_lean` with
+  `counterexample_to_lean_theorem`
+- Remove `--cheatsheet` from calls to `competition_sim.py`
+- Add `--backend api` to keep `llm_evaluator` on `ANTHROPIC_API_KEY`
 
 ### Added
 - SHA-256 checksum verification test coverage for ImplicationOracle:
