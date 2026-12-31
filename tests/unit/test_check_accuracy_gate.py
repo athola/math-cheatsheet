@@ -1,8 +1,7 @@
 """Tests for scripts/check_accuracy_gate.py (regression #23).
 
 Feature: Parse accuracy from harness output and gate on a configurable
-threshold. The parser must accept both ``Accuracy: 98.50%`` and
-``Accuracy: 0.9850`` forms.
+threshold.
 """
 
 from __future__ import annotations
@@ -25,8 +24,8 @@ class TestParseAccuracyPct:
     Feature: Extract accuracy as a percentage from the harness output.
 
     As a CI operator
-    I want a single regex-based parser
-    So that the harness can evolve its format without breaking the gate.
+    I want the figure the harness prints
+    So that I can compare it with the threshold.
     """
 
     @pytest.mark.unit
@@ -35,9 +34,9 @@ class TestParseAccuracyPct:
         assert gate.parse_accuracy_pct("Accuracy: 98.50%") == pytest.approx(98.5)
 
     @pytest.mark.unit
-    def test_decimal_form(self):
-        """Scenario: harness prints ``Accuracy: 0.9801`` → parser returns 98.01."""
-        assert gate.parse_accuracy_pct("Accuracy: 0.9801") == pytest.approx(98.01)
+    def test_figure_without_percent_sign_is_not_guessed(self):
+        """Scenario: ``Accuracy: 0.9801`` is not the harness format → returns None."""
+        assert gate.parse_accuracy_pct("Accuracy: 0.9801") is None
 
     @pytest.mark.unit
     def test_with_surrounding_noise(self):

@@ -1,4 +1,4 @@
-"""Shared equation tokenizer used by equation_analyzer and etp_equations."""
+"""Equation tokenizer behind ``term.parse_equation_terms``."""
 
 from __future__ import annotations
 

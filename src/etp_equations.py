@@ -95,7 +95,7 @@ class ETPEquations:
 
         Collects all parse failures and raises them as a single
         :class:`ExceptionGroup`, so the caller sees every malformed line
-        instead of just the first (#61). Because loading happens in
+        instead of just the first. Because loading happens in
         ``__init__``, callers cannot access partial results when this raises.
         """
         errors: list[ValueError] = []

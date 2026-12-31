@@ -30,9 +30,8 @@ TOOLS_JAR = PROJECT_ROOT / "tla" / "tools" / "tla2tools.jar"
 class TLCResult:
     """One TLC run outcome.
 
-    Frozen so aggregated result lists are effectively read-only (#43).
-    The ``warnings`` list remains mutable by Python semantics — the freeze
-    is on the record's identity, not the contents of its list fields.
+    Frozen so aggregated result lists are effectively read-only,
+    except that the ``warnings`` list itself can still be changed.
     """
 
     module: str

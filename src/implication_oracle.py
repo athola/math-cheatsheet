@@ -52,7 +52,7 @@ _CONJECTURED_TRUE: Final = 4
 _PROVEN_FALSE: Final = -3
 _CONJECTURED_FALSE: Final = -4
 
-# Single source of truth for what each matrix code means (#53). The validator,
+# Single source of truth for what each matrix code means. The validator,
 # decode_truth() and the TRUE counts all derive from it.
 _ENCODING: Final[Mapping[int, bool]] = MappingProxyType(
     {
@@ -84,7 +84,7 @@ class ImplicationOracle:
             Path to the matrix CSV.
         expected_sha256:
             Optional SHA-256 hex digest. When provided, the file's digest
-            must match or ``ValueError`` is raised (regression #22). When
+            must match or ``ValueError`` is raised. When
             ``csv_path.with_suffix(csv_path.suffix + ".sha256")`` exists,
             its contents are used as the expected digest automatically.
         """
@@ -112,7 +112,7 @@ class ImplicationOracle:
         return raw.split()[0]
 
     def _verify_digest(self) -> None:
-        """Raise if the file digest does not match the expected one."""
+        """Raise if a digest is expected and the file does not match it."""
         if self._expected_sha256 is None:
             return
         hasher = hashlib.sha256()
@@ -140,8 +140,7 @@ class ImplicationOracle:
                 " Run `make download-etp` to fetch it from the ETP repository."
             )
 
-        if self._expected_sha256 is not None:
-            self._verify_digest()
+        self._verify_digest()
 
         rows: list[list[int]] = []
         row_len: int | None = None
@@ -183,7 +182,7 @@ class ImplicationOracle:
             raise ValueError(
                 f"Implication matrix must be square; got shape {n_rows}x{n_cols}"
                 f" from {self.csv_path}. A truncated or mismatched file is the"
-                " most likely cause — try `make download-etp` to refetch."
+                " most likely cause; try `make download-etp` to refetch."
             )
         # Matrix is 4694x4694. Row i = Col i = Equation (i+1).
         # Verified: diagonal is all TRUE (self-implication),
@@ -229,7 +228,7 @@ class ImplicationOracle:
 
         The mapping itself is a :class:`types.MappingProxyType` view so callers
         cannot insert/replace classes; the values are :class:`frozenset` so
-        callers cannot mutate class membership (#52).
+        callers cannot mutate class membership.
         """
         return MappingProxyType(self._equiv_data.classes_by_id)
 
@@ -268,9 +267,7 @@ class ImplicationOracle:
     def query_raw(self, hypothesis_id: int, target_id: int) -> int:
         """Return raw matrix value (3, -3, 4, -4).
 
-        Raises ``KeyError`` when either id is out of range. Previously this
-        returned ``0`` silently (which is not a valid encoding), masking bugs
-        in the caller (regression #31).
+        Raises ``KeyError`` when either id is out of range.
         """
         row = self._eq_to_row.get(hypothesis_id)
         col = self._eq_to_col.get(target_id)
@@ -286,7 +283,7 @@ class ImplicationOracle:
         """How many equations does eq_id imply?
 
         Raises ``KeyError`` when ``eq_id`` is not in the matrix (consistent
-        with ``query_raw``, regression #31). Callers that need a default of
+        with ``query_raw``). Callers that need a default of
         zero can wrap in ``try/except KeyError``.
         """
         row = self._eq_to_row.get(eq_id)
@@ -301,7 +298,7 @@ class ImplicationOracle:
         """How many equations imply eq_id?
 
         Raises ``KeyError`` when ``eq_id`` is not in the matrix (consistent
-        with ``query_raw``, regression #31).
+        with ``query_raw``).
         """
         col = self._eq_to_col.get(eq_id)
         if col is None:

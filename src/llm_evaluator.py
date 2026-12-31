@@ -92,8 +92,8 @@ class EvalCache:
         """Load existing cache from disk, or start fresh.
 
         Emits a warning via ``logging`` when a file is present but unreadable
-        (corrupt JSON) or version-mismatched. Silently discarding the cache
-        was a debugging foot-gun (regression #43).
+        (corrupt JSON) or version-mismatched, because the next run then pays for
+        every call again.
         """
         if not self._path.exists():
             return
@@ -147,7 +147,7 @@ class EvalCache:
 
         Writes to a sibling ``.tmp`` file first and then ``os.replace``s it
         into place. That way a crash mid-write leaves the previous good cache
-        intact instead of truncating it (regression #43).
+        intact instead of truncating it.
 
         An empty cache is not written: it holds nothing worth keeping and
         would overwrite a file that ``_load`` discarded.
@@ -185,12 +185,12 @@ def parse_verdict(response: str) -> bool | None:
     When there are several VERDICT lines the last one counts, because a model
     that quotes the format or changes its mind states its answer last.
 
-    Returns ``None`` in two distinct failure modes (regression #52):
+    Returns ``None`` in two cases:
 
-    * **No VERDICT line at all** — the LLM omitted the format. Silent: this
+    * **No VERDICT line at all**: the LLM omitted the format. Silent: this
       can occur when the function is called on the wrong section of a
       response (e.g. cheatsheet body), so warning would be noisy.
-    * **VERDICT line present, value unparseable** — the LLM produced a
+    * **VERDICT line present, value unparseable**: the LLM produced a
       malformed verdict (e.g. "VERDICT: MAYBE" or "VERDICT:"). This is an
       LLM compliance failure that should be visible in logs; emits a
       ``logging.WARNING`` so debugging is possible without rerunning.
@@ -524,7 +524,7 @@ def main() -> None:
             problems, cheatsheet, args.model, args.sample, cache=cache, backend=args.backend
         )
     except OSError as exc:
-        # Library raises; CLI translates to a process exit (#51).
+        # Library raises; CLI translates to a process exit.
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
     finally:

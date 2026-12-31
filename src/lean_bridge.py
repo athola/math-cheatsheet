@@ -1,4 +1,4 @@
-"""Python → Lean 4 bridge for formal verification (issues #32, #64).
+"""Python → Lean 4 bridge for formal verification.
 
 :func:`counterexample_to_lean_theorem` turns a finite counterexample into a
 self-contained Lean 4 theorem, ``¬ (H → T)`` over ``Fin n``, proved by
@@ -37,7 +37,7 @@ def counterexample_to_lean_theorem(
     magma_table: Sequence[Sequence[int]],
     theorem_name: str = "h_not_implies_t",
 ) -> str:
-    """Emit a Lean 4 theorem proving that H does not imply T (#64).
+    """Emit a Lean 4 theorem proving that H does not imply T.
 
     ``decide`` can evaluate the statement because every quantifier ranges over
     ``Fin magma_size``. Lean rejects the theorem if the magma is not actually a

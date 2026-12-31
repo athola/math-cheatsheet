@@ -1,4 +1,4 @@
-"""Lean 4 proof coverage scanner and dashboard (issue #25).
+"""Lean 4 proof coverage scanner and dashboard.
 
 Walks a directory of ``.lean`` files, extracts each top-level
 declaration (``theorem``, ``lemma``, ``def``, ``example``, ``instance``,
@@ -7,8 +7,7 @@ or ``admit`` placeholders, and reports how much of the corpus has a
 finished proof. An ``axiom`` is assumed, not proved, so it is always
 reported as unfinished.
 
-This is a lightweight dashboard — the goal is visibility, not formal
-verification. "Finished" means the text of the declaration contains no
+"Finished" means the text of the declaration contains no
 placeholder; the scanner does not invoke ``lean`` itself, so the caller
 should understand that a declaration counted as finished may still fail
 to compile. Checking compilation is a job for the Lean toolchain and
@@ -38,7 +37,7 @@ logger = logging.getLogger(__name__)
 _DECLARATION_RE = re.compile(
     r"""
     ^                    # start of line
-    (?:@\[[^\]]*\]\s*)*  # optional @[attr] prefix(es) — e.g. @[simp]
+    (?:@\[[^\]]*\]\s*)*  # optional @[attr] prefix(es), e.g. @[simp]
     (?:                  # optional visibility / modifier prefix
         (?:private|protected|noncomputable)
         \s+
@@ -55,7 +54,7 @@ _PLACEHOLDER_RE = re.compile(r"\b(?:sorry|admit)\b")
 
 # Strip Lean comments and string literals before scanning for
 # placeholder keywords. Matches ``-- to end of line``, ``/- ... -/`` block
-# comments (single-level — sufficient for typical project Lean), and
+# comments (single-level, enough for this project), and
 # double-quoted string literals. The ``'"'`` character literal comes first so
 # that its quote does not open a string and hide the declarations after it.
 _COMMENT_OR_STRING_RE = re.compile(
@@ -123,7 +122,7 @@ def scan_lean_declarations(
 
     Files that cannot be read (non-UTF-8 encoding, permission denied,
     transient I/O failure) are logged at WARNING level and skipped instead
-    of aborting the whole scan (#61). For a coverage
+    of aborting the whole scan. For a coverage
     dashboard, surfacing partial results with a warning is more useful
     than crashing on one bad file.
     """
@@ -162,9 +161,6 @@ def _extract_declarations(path: Path, text: str) -> list[LeanDeclaration]:
         kind = match.group("kind")
         unfinished = kind == "axiom" or bool(_PLACEHOLDER_RE.search(body))
         name = match.group("name") or "<anonymous>"
-        # Strip a trailing colon or brace that the regex may capture with the
-        # name (e.g. ``theorem foo:`` in one-liners).
-        name = name.rstrip(":{")
         results.append(LeanDeclaration(path=path, kind=kind, name=name, unfinished=unfinished))
     return results
 
@@ -172,11 +168,8 @@ def _extract_declarations(path: Path, text: str) -> list[LeanDeclaration]:
 def compute_coverage(declarations: list[LeanDeclaration]) -> CoverageSummary:
     """Summarise the inventory into a CoverageSummary.
 
-    When there are zero declarations we report 0% rather than raising —
+    When there are zero declarations we report 0% rather than raising:
     an empty project should not crash the dashboard.
-
-    The kind tally (#63) uses :class:`collections.Counter` directly so the
-    accumulator and zero-init logic stay in one expression.
     """
     total = len(declarations)
     finished = sum(1 for d in declarations if not d.unfinished)

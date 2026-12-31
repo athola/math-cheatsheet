@@ -44,7 +44,7 @@ from term import (
 
 logger = logging.getLogger(__name__)
 
-# Why a Phase 6 rewrite stopped (#60).
+# Why a Phase 6 rewrite stopped.
 RewriteStatus = Literal["normal_form", "budget", "cycle"]
 
 # Re-export canonical names for existing callers.
@@ -111,7 +111,7 @@ def parse_equation(s: str) -> Equation:
 
 @dataclass(frozen=True)
 class CounterexampleMagma:
-    """A named finite magma, immutable and hashable (#58).
+    """A named finite magma, immutable and hashable.
 
     The table is validated at construction, because "H holds and T fails here"
     is what this project calls a refutation. Lists are accepted and stored as
@@ -132,8 +132,7 @@ class CounterexampleMagma:
 
 
 # The 7 canonical magmas from the v3 cheatsheet.
-# Exposed as a tuple so the module-level constant cannot be mutated by callers
-# (regression #41). Iteration semantics are identical to the former list.
+# Exposed as a tuple so the module-level constant cannot be mutated by callers.
 CANONICAL_MAGMAS: tuple[CounterexampleMagma, ...] = (
     CounterexampleMagma(
         "LP (Left Projection)",
@@ -179,7 +178,7 @@ CANONICAL_MAGMAS: tuple[CounterexampleMagma, ...] = (
     ),
 )
 
-# All 16 possible 2-element magma tables (tuple to prevent mutation — #41).
+# All 16 possible 2-element magma tables (a tuple, so nothing can change it).
 ALL_SIZE_2_MAGMAS: tuple[CounterexampleMagma, ...] = tuple(
     CounterexampleMagma(
         f"M2_{i:04b}",
@@ -201,7 +200,7 @@ class ImplicationVerdict(Enum):
 
 @dataclass(frozen=True)
 class AnalysisResult:
-    """Outcome of one ``analyze_implication`` call (immutable, #58).
+    """Outcome of one ``analyze_implication`` call (immutable).
 
     ``counterexample`` is set for every FALSE except Phase 1e, whose witness is
     the free magma.
@@ -309,8 +308,8 @@ def _rewrite_once(term: Term, rule_lhs: Term, rule_rhs: Term) -> Term | None:
 
     Returns the rewritten term, or None if no position matches. Tries the
     whole term first, then the left child, then the right child. This is the
-    standard leftmost-outermost (normal-order) rewrite strategy — it avoids
-    wasted work on sub-terms that will be rewritten at the parent.
+    standard leftmost-outermost (normal-order) rewrite strategy, which
+    does no work on sub-terms that a rewrite at the parent replaces.
     """
     bindings: dict[str, Term] = {}
     if match_pattern(rule_lhs, term, bindings):
@@ -350,7 +349,7 @@ def _rewrite_trail(
 def _rule_is_sound(rule_lhs: Term, rule_rhs: Term) -> bool:
     """A rewrite rule is sound iff every variable on the RHS appears on the LHS.
 
-    Otherwise the rule would introduce fresh (unbound) variables — applying
+    Otherwise the rule would introduce fresh (unbound) variables: applying
     ``x → y*x`` to a concrete term would invent a ``y`` that isn't in the
     original universal quantification. We silently skip unsound orientations
     rather than signal an error, because many equations have at least one

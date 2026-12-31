@@ -5,7 +5,7 @@ from __future__ import annotations
 # Competition constraint: cheatsheet byte limit
 MAX_CHEATSHEET_BYTES = 10_240
 
-# LLM evaluation cache versioning — bump when the schema or the key changes
+# LLM evaluation cache version: bump it when the schema or the key changes
 EVAL_CACHE_VERSION = 3
 
 # Approximate pricing for cost estimates (USD per token, Claude Opus 5.6 API pricing)

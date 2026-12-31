@@ -1,14 +1,13 @@
-"""Automated counterexample generation pipeline for FALSE equational implications.
-
-Generates magma tables exhaustively and searches for counterexamples:
-a magma where the hypothesis equation holds but the target does not.
+"""Search every small magma for one where a hypothesis holds and a target fails.
 
 Classes:
 - MagmaGenerator: enumerate all magma tables of a given size
 - CounterexampleFinder: find a single counterexample for H !=> T
 
 Usage:
-    python src/counterexample_generator.py [--size N]
+    python src/counterexample_generator.py [--size {1,2,3}]
+
+The command shows the search on four classic non-implications.
 """
 
 from __future__ import annotations
@@ -67,14 +66,14 @@ class CounterexampleFinder:
         """Search for a magma where hypothesis holds but target does not.
 
         Iterates sizes from 2 up to max_size, testing all magmas at each size.
-        Size 1 is skipped because any equation with matching variable structure
-        trivially holds in a 1-element magma.
+        Size 1 is skipped because every equation holds in a one-element magma,
+        so none can be a counterexample.
 
         Args:
             hypothesis: The equation that must hold.
             target: The equation that must fail.
-            max_size: Maximum carrier size to search. Size 3 iterates
-                ``3**9 = 19683`` magmas; size 4 would blow up to ~4 billion.
+            max_size: Maximum carrier size to search. Size 3 has
+                ``3**9 = 19683`` magmas; anything larger raises ``ValueError``.
 
         Returns:
             A CounterexampleMagma if found, otherwise None.
@@ -91,16 +90,20 @@ class CounterexampleFinder:
 
 
 def main():
-    """CLI entry point for counterexample generation."""
+    """Print a counterexample for each of four classic non-implications."""
     parser = argparse.ArgumentParser(
-        description="Automated counterexample generation for equational implications"
+        description="Find counterexamples to four classic non-implications"
     )
     parser.add_argument(
-        "--size", type=int, default=2, help="Maximum magma size to search (default: 2)"
+        "--size",
+        type=int,
+        choices=(1, 2, 3),
+        default=2,
+        help="Largest magma size to search (default: 2)",
     )
     args = parser.parse_args()
 
-    print(f"=== Counterexample Generation Pipeline (size <= {args.size}) ===\n")
+    print(f"=== Counterexample search (size <= {args.size}) ===\n")
 
     classic_pairs = [
         ("x * (y * z) = (x * y) * z", "x * y = y * x", "assoc !=> comm"),

@@ -30,10 +30,9 @@ from metrics_utils import update_confusion
 class EvalResult:
     """Evaluation result with standard classification metrics.
 
-    Frozen (#43) so consumer code cannot mutate metrics after a report is
-    produced. Prefer :meth:`from_counts` — the bare constructor requires every
-    derived metric (accuracy, precision, recall, f1) to be
-    supplied consistently, which is easy to get wrong (#43).
+    Frozen so consumer code cannot mutate metrics after a report is
+    produced. Prefer :meth:`from_counts`: the bare constructor trusts the
+    caller to supply accuracy, precision, recall and f1 that agree.
     """
 
     accuracy: float

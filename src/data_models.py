@@ -15,10 +15,10 @@ class Magma:
 
     Stores the Cayley table as nested tuples (``operation[i][j] = i * j``), so
     a constructed ``Magma`` is hashable and cannot be edited into an invalid
-    one (#55). Lists are accepted and converted.
+    one. Lists are accepted and converted.
 
     The carrier set is always ``range(size)``, exposed via the computed
-    ``elements`` property so it cannot drift from ``size`` (regression #39).
+    ``elements`` property so it cannot drift from ``size``.
     """
 
     size: int
@@ -86,7 +86,7 @@ class Magma:
         :class:`Magma` requires a 0-indexed contiguous carrier. When
         ``carrier`` is supplied, it must equal ``range(size)`` or
         ``ValueError`` is raised. ``carrier=None`` infers the size from
-        ``op_dict``'s keys; new callers should prefer that form (#55).
+        ``op_dict``'s keys; new callers should prefer that form.
         """
         if carrier is not None:
             size = len(carrier)
@@ -102,7 +102,7 @@ class Magma:
         if missing:
             raise ValueError(f"Missing operation entries for pairs: {sorted(missing)}")
         # Reject keys outside the inferred carrier square BEFORE the write
-        # loop — otherwise table_rows[5][5] = ... raises IndexError, which
+        # loop: otherwise table_rows[5][5] = ... raises IndexError, which
         # contradicts the documented ValueError-only contract.
         extra = set(op_dict.keys()) - expected_keys
         if extra:

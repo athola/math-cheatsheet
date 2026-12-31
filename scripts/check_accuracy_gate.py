@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enforce a minimum decision-procedure accuracy threshold.
 
-Intended for CI (#23). Two checks must both reach the threshold:
+Intended for CI. Two checks must both reach the threshold:
 
 1. A seeded random sample of the ETP implication matrix, scored through
    ``DecisionProcedure``. The procedure doesn't get the labels computed from the
@@ -48,24 +48,18 @@ def run_harness(cheatsheet: Path) -> str:
         check=False,
         capture_output=True,
         text=True,
-        env=None,
     )
     output = proc.stdout + proc.stderr
     if proc.returncode != 0:
         print(output, file=sys.stderr)
-        raise SystemExit(f"Harness exited with status {proc.returncode} — see output above.")
+        raise SystemExit(f"Harness exited with status {proc.returncode}; see its output above.")
     return output
 
 
 def parse_accuracy_pct(text: str) -> float | None:
     """Extract the accuracy as a percentage from the harness output."""
     m = re.search(r"Accuracy[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%", text)
-    if m:
-        return float(m.group(1))
-    m = re.search(r"Accuracy[^0-9]*(0?\.[0-9]+)\b", text)
-    if m:
-        return float(m.group(1)) * 100.0
-    return None
+    return float(m.group(1)) if m else None
 
 
 def score_matrix_sample(equations: Path, matrix: Path, n: int, seed: int) -> tuple[int, int]:

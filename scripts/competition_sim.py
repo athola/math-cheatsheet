@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end competition simulation (#24).
+"""End-to-end competition simulation.
 
 Samples N random equation pairs from the oracle, runs each through the
 Python decision procedure, and compares verdicts against ground truth.
@@ -39,14 +39,9 @@ def wilson_ci(successes: int, total: int, z: float = 1.96) -> tuple[float, float
     Raises:
         ValueError: if ``successes`` or ``total`` is not an ``int`` (``bool``
             also rejected since ``bool`` subclasses ``int``), if ``total < 0``,
-            or if ``successes`` is not in ``[0, total]``. Previously such
-            inputs were silently clamp-masked into a meaningless interval
-            (#54), hiding caller bugs such as accuracy
-            passed as a float instead of a count.
+            or if ``successes`` is not in ``[0, total]``, for example an
+            accuracy passed instead of a count.
     """
-    # Reject bool-or-non-int counts up front: passing a float
-    # (``wilson_ci(0.5, 1.0)``) silently produced a meaningless
-    # interval before #54; the int check below closes that hole.
     if isinstance(successes, bool) or isinstance(total, bool):
         raise ValueError(
             f"wilson_ci: successes/total must be int, not bool;"
@@ -93,7 +88,7 @@ def sample_pairs(oracle, n: int, rng: random.Random) -> list[tuple[int, int, boo
     if len(pairs) < n:
         raise RuntimeError(
             f"Could only draw {len(pairs)}/{n} pairs with decidable truth"
-            f" after {attempts} attempts — oracle data may be sparse."
+            f" after {attempts} attempts; oracle data may be sparse."
         )
     return pairs
 
@@ -163,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Competition simulation: {correct}/{args.n} correct ({pct:.2f}%),"
         f" 95% CI [{low * 100:.2f}%, {high * 100:.2f}%],"
-        f" {elapsed:.2f}s — saved to {args.out}"
+        f" {elapsed:.2f}s, saved to {args.out}"
     )
     return 0
 

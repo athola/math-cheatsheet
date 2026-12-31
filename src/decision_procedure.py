@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 _PARALLEL_FROM: Final = 200
 
 
-# The closed set of phase labels (#53). P5b and P5c carry the analyzer phase in
+# The closed set of phase labels. P5b and P5c carry the analyzer phase in
 # parentheses, for example ``P5b-structural(Phase 6)``.
 DecisionPhase = Literal[
     "P0-self",
@@ -67,10 +67,10 @@ _VALID_PHASES: Final[tuple[str, ...]] = get_args(DecisionPhase)
 
 @dataclass(frozen=True)
 class PredictionResult:
-    """Outcome of one decision-procedure call (immutable, #43).
+    """Outcome of one decision-procedure call (immutable).
 
     ``phase`` must be a :data:`DecisionPhase`, optionally followed by a
-    parenthesised detail; anything else raises ``ValueError`` (#53).
+    parenthesised detail; anything else raises ``ValueError``.
     """
 
     prediction: bool
@@ -108,11 +108,11 @@ class DecisionProcedure:
     def predict(self, h_id: int, t_id: int) -> PredictionResult:
         """Run the full decision procedure.
 
-        Raises ``KeyError`` if either id is not in the equation catalog.
+         Raises ``KeyError`` if either id is not in the equation catalog.
 
-        Logs the deciding phase at ``DEBUG`` level for every call
-        (regression #30). Enable via ``logging.getLogger('decision_procedure')
-        .setLevel(logging.DEBUG)``.
+         Logs the deciding phase at ``DEBUG`` level for every call
+        . Enable via ``logging.getLogger('decision_procedure')
+         .setLevel(logging.DEBUG)``.
         """
         unknown = [eq_id for eq_id in (h_id, t_id) if eq_id not in self.equations]
         if unknown:
