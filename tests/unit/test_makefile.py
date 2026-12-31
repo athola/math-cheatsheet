@@ -101,7 +101,7 @@ def test_install_rust_works_without_an_activated_venv():
     assert f'VIRTUAL_ENV="{ROOT}/venv"' in recipe("install-rust")
 
 
-@pytest.mark.parametrize("target", ["competition-sim", "generate-data", "evaluate-llm"])
+@pytest.mark.parametrize("target", ["competition-sim", "evaluate-llm"])
 def test_generated_files_do_not_replace_committed_ones(target: str):
     assert re.search(r"--out(put|put-dir)? build/", recipe(target))
 

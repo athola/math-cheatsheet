@@ -5,70 +5,9 @@ import dataclasses
 import pytest
 
 from data_models import (
-    SYNTHETIC_EQUATIONS,
-    AlgebraicEquation,
     Counterexample,
-    Equation,
     Magma,
-    Problem,
-    Property,
 )
-
-
-class TestProperty:
-    def test_property_values(self):
-        assert Property.ASSOCIATIVE.value == "associative"
-        assert Property.COMMUTATIVE.value == "commutative"
-
-    def test_all_properties_have_unique_values(self):
-        values = [p.value for p in Property]
-        assert len(values) == len(set(values))
-
-
-class TestEquation:
-    def test_creation(self):
-        eq = Equation(id=1, latex="x*y=y*x", name="comm", properties=[Property.COMMUTATIVE])
-        assert eq.id == 1
-        assert eq.name == "comm"
-
-    def test_str(self):
-        eq = Equation(id=42, latex="", name="Test", properties=[])
-        assert str(eq) == "E42: Test"
-
-    def test_to_dict(self):
-        eq = Equation(
-            id=1,
-            latex="x*y",
-            name="test",
-            properties=[Property.ASSOCIATIVE, Property.COMMUTATIVE],
-            description="desc",
-        )
-        d = eq.to_dict()
-        assert d["id"] == 1
-        assert d["properties"] == ["associative", "commutative"]
-        assert d["description"] == "desc"
-
-    def test_default_description(self):
-        eq = Equation(id=1, latex="", name="", properties=[])
-        assert eq.description == ""
-
-
-class TestProblem:
-    def test_creation(self):
-        p = Problem(id=1, equation_1_id=3, equation_2_id=5, answer=True, difficulty="regular")
-        assert p.answer is True
-        assert p.difficulty == "regular"
-
-    def test_str(self):
-        p = Problem(id=1, equation_1_id=3, equation_2_id=5, answer=None, difficulty="hard")
-        assert "E3" in str(p)
-        assert "E5" in str(p)
-
-    def test_to_dict(self):
-        p = Problem(id=1, equation_1_id=3, equation_2_id=5, answer=False, difficulty="hard")
-        d = p.to_dict()
-        assert d["equation_1"] == 3
-        assert d["answer"] is False
 
 
 class TestMagma:
@@ -264,12 +203,6 @@ class TestFromDictOperationCarrierOptional:
             Magma.from_dict_operation([0, 5], op_dict)
 
 
-class TestAlgebraicEquation:
-    def test_creation(self):
-        eq = AlgebraicEquation(id=1, lhs="x*y", rhs="y*x")
-        assert str(eq) == "x*y = y*x"
-
-
 class TestCounterexample:
     def test_creation(self):
         magma = Magma(size=2, operation=[[0, 1], [1, 0]])
@@ -285,16 +218,3 @@ class TestCounterexample:
         d = ce.to_dict()
         assert d["premise_id"] == 1
         assert len(d["magma"]["operation"]) == 4
-
-
-class TestSyntheticEquations:
-    def test_synthetic_equations_exist(self):
-        assert len(SYNTHETIC_EQUATIONS) == 16
-
-    def test_all_have_ids(self):
-        ids = [eq.id for eq in SYNTHETIC_EQUATIONS]
-        assert len(ids) == len(set(ids))
-
-    def test_all_have_properties(self):
-        for eq in SYNTHETIC_EQUATIONS:
-            assert len(eq.properties) > 0

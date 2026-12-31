@@ -103,14 +103,6 @@ pre-commit-install: ## Install pre-commit git hooks
 
 # ── Data ────────────────────────────────────────────────────────
 
-.PHONY: generate-data
-generate-data: ## Generate synthetic equations and problems in build/synthetic
-	$(PYTHON) scripts/generate_synthetic_data.py --output-dir build/synthetic
-
-.PHONY: parse-data
-parse-data: ## Parse and validate equation/problem data (LIVE)
-	$(PYTHONPATH) $(PYTHON) src/parsers.py
-
 # ── Cheatsheet Test Harness ────────────────────────────────────
 # Five validation angles, all dogfoodable independently.
 

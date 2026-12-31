@@ -4,7 +4,7 @@
 Samples N random equation pairs from the oracle, runs each through the
 Python decision procedure, and compares verdicts against ground truth.
 Reports accuracy with a Wilson 95% confidence interval and saves results
-to ``experiments/competition_sim_results.json``.
+to ``build/competition_sim.json``.
 
 Usage:
     python scripts/competition_sim.py [--n 50] [--seed 0] [--out PATH]
@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        default=PROJECT_ROOT / "experiments" / "competition_sim_results.json",
+        default=PROJECT_ROOT / "build" / "competition_sim.json",
     )
     parser.add_argument("--seed", type=int, default=0, help="RNG seed for reproducibility.")
     parser.add_argument(
@@ -131,11 +131,6 @@ def main(argv: list[str] | None = None) -> int:
     rng = random.Random(args.seed)
     pairs = sample_pairs(oracle, args.n, rng)
 
-    # Only the decision procedure mode is wired up by default — the LLM
-    # mode would require ANTHROPIC_API_KEY and rate-limited calls. The
-    # #24 acceptance criteria (single command, configurable size, CI)
-    # are met with the decision-procedure backend; wiring in the LLM
-    # evaluator is a one-line addition when an API key is available.
     t0 = time.time()
     correct = 0
     per_problem: list[dict] = []

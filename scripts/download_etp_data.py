@@ -25,7 +25,6 @@ import sys
 import urllib.request
 from pathlib import Path
 
-DATA_DIR = Path(__file__).parent.parent / "data"
 ETP_DIR = Path(__file__).parent.parent / "research" / "data" / "etp"
 
 EQUATIONS_URL = (
@@ -168,16 +167,6 @@ def ensure_matrix(dest: Path, force: bool) -> None:
     write_atomic(sidecar_for(dest), f"{sha256_of(dest)}  {dest.name}\n")
 
 
-def write_summary(equations_path: Path, dest: Path) -> None:
-    equations = parse_equations_text(equations_path.read_text(encoding="utf-8"))
-    summary = {
-        "total_equations": len(equations),
-        "first_5": equations[:5],
-        "last_5": equations[-5:],
-    }
-    write_atomic(dest, json.dumps(summary, indent=2) + "\n")
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Download the ETP equations and matrix.")
     parser.add_argument(
@@ -185,20 +174,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
     ETP_DIR.mkdir(parents=True, exist_ok=True)
 
     failed = False
-    equations_path = ETP_DIR / "equations.txt"
     for name, ensure in (("equations.txt", ensure_equations), ("implications.csv", ensure_matrix)):
         try:
             ensure(ETP_DIR / name, args.force)
         except (OSError, http.client.HTTPException, ValueError) as exc:
             print(f"FAILED to get {name}: {exc}", file=sys.stderr)
             failed = True
-
-    if equations_path.exists():
-        write_summary(equations_path, DATA_DIR / "equations_summary.json")
 
     if failed:
         print("\nSome downloads failed.", file=sys.stderr)
