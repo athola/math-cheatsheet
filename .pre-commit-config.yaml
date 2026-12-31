@@ -31,7 +31,7 @@ repos:
         args: [--ignore-missing-imports, --config-file=pyproject.toml, src/]
         files: ^src/
         pass_filenames: false
-        additional_dependencies: [pandas-stubs, numpy]
+        additional_dependencies: [numpy]
 
   - repo: local
     hooks:
