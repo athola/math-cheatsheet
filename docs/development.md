@@ -32,7 +32,7 @@ math-cheatsheet/
 ├── tla/                  # TLA+ specs and Python bridge
 ├── tests/                # pytest suite
 ├── cheatsheet/           # Cheatsheet versions (v1 → final, competition)
-├── scripts/              # CLI utilities, TLA+ automation, Lean scaffolding
+├── scripts/              # CLI utilities, TLA+ automation, Lean theorem generator
 ├── docs/                 # Reference pages; archive/ holds planning records
 ├── experiments/          # Formal coverage of the first cheatsheet, old results
 ├── research/             # Domain research notes + ETP dataset

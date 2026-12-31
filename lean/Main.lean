@@ -1,5 +1,5 @@
 import EquationalTheories
 
--- Main entry point for testing equational theories
+-- `lake build` builds this program by default, and with it the whole library.
 def main : IO Unit :=
-  IO.println "Equational Theories Library - Ready for formalization!"
+  IO.println "EquationalTheories: the build that produced this program checked every proof."

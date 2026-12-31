@@ -131,12 +131,10 @@ theorem bool_and_idempotent :
 To prove that one law does NOT imply another, we construct a concrete magma
 where the premise law holds but the conclusion law fails. The theorem below
 is a fully-proven representative: `idempotence ⇏ commutativity`, witnessed by
-the left-projection magma on `Fin 2` (`a * b = a`). This establishes the
-pattern; the data records in `Implication.lean`
-(`knownFalse/TrueImplications`) are NOT proofs — they are catalog entries.
+the left-projection magma on `Fin 2` (`a * b = a`). Other
+non-implications can follow the same pattern.
 
-Backlog (not yet proven as Lean theorems): the remaining catalog entries,
-e.g. `associativity ⇏ commutativity`, `commutativity ⇏ associativity`,
+Backlog (not yet proven as Lean theorems): `associativity ⇏ commutativity`, `commutativity ⇏ associativity`,
 `medial ⇏ associativity`, `left_absorption ⇏ idempotence`. Each needs its own
 finite countermodel following the pattern below. All four have one of size 2:
 left projection for the first, and the tables [[1,1],[1,0]], [[1,0],[1,0]] and

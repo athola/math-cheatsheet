@@ -32,7 +32,6 @@ cd lean && lake exe cache get
 
 **Project Structure**:
 - `lean/EquationalTheories/Core.lean` - Core equational theory definitions
-- `lean/EquationalTheories/Implication.lean` - Pattern checks and lists of known implications (data, no proofs)
 - `lean/EquationalTheories/Basic.lean` - Basic magma structures
 - `lean/EquationalTheories/Invariants.lean` - Theorems about terms and implications
 
