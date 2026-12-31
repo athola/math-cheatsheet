@@ -20,7 +20,6 @@ from src.cheatsheet_harness import (
     HarnessReport,
     StructureResult,
     _print_accuracy,
-    load_training_set,
     main,
     print_report,
     run_harness,
@@ -655,53 +654,6 @@ class TestRegressionEdgeCases:
         )
         result = validate_regression(cheatsheet_dir=tmp_path)
         assert len(result.regressions) == 0
-
-
-class TestLoadTrainingSet:
-    """Loading a training file in place of the curated problems."""
-
-    RECORDS = [
-        {"id": 7, "equation_1": "x = y", "equation_2": "x * y = y * x", "answer": True},
-        {"hypothesis": "x = x", "target": "x = y", "answer": False, "difficulty": "hard"},
-        {"equation_1": "x = x", "equation_2": "x = y"},
-    ]
-    EXPECTED = [("x = y", "x * y = y * x", True, "7"), ("x = x", "x = y", False, "hard")]
-
-    @pytest.mark.unit
-    @pytest.mark.parametrize("as_array", [True, False])
-    def test_reads_json_array_and_jsonl(self, tmp_path, as_array):
-        """Both field spellings load; a record without an answer is skipped."""
-        path = tmp_path / "training.jsonl"
-        lines = [json.dumps(r) for r in self.RECORDS]
-        path.write_text(f"[{','.join(lines)}]" if as_array else "\n\n".join(lines))
-        assert load_training_set(path) == self.EXPECTED
-
-    @pytest.mark.unit
-    def test_missing_or_empty_file_returns_none(self, tmp_path):
-        assert load_training_set(tmp_path / "absent.jsonl") is None
-        empty = tmp_path / "empty.jsonl"
-        empty.write_text("")
-        assert load_training_set(empty) is None
-
-    @pytest.mark.unit
-    def test_string_answer_is_rejected(self, tmp_path):
-        """bool("FALSE") is True, so a string answer would flip the label."""
-        path = tmp_path / "training.jsonl"
-        path.write_text(json.dumps({**self.RECORDS[0], "answer": "FALSE"}))
-        with pytest.raises(ValueError, match="non-boolean 'answer'"):
-            load_training_set(path)
-
-    @pytest.mark.unit
-    def test_validate_accuracy_scores_the_training_file(self, tmp_path):
-        path = tmp_path / "training.jsonl"
-        path.write_text(json.dumps(self.RECORDS[0]))
-        result = validate_accuracy(use_training_set=True, training_set_path=path)
-        assert (result.total, result.correct) == (1, 1)
-
-    @pytest.mark.unit
-    def test_validate_accuracy_falls_back_to_curated_problems(self, tmp_path):
-        result = validate_accuracy(use_training_set=True, training_set_path=tmp_path / "absent")
-        assert result.total == len(KNOWN_PROBLEMS)
 
 
 class TestResultDefaultsAndReport:

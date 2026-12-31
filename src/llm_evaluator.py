@@ -32,6 +32,7 @@ from config import (
     EVAL_CACHE_VERSION as CACHE_VERSION,
 )
 from config import (
+    EVAL_PROMPT,
     PRICE_INPUT_PER_TOKEN,
     PRICE_OUTPUT_PER_TOKEN,
 )
@@ -54,18 +55,6 @@ DEFAULT_BACKEND = "account"
 EFFORT = "medium"
 # Thinking counts towards this limit, so it is far above the length of an answer.
 MAX_TOKENS = 16_000
-
-EVAL_PROMPT = """\
-You are a mathematician specializing in equational theories of magmas.
-Your task is to determine whether Equation 1 ({equation1}) implies \
-Equation 2 ({equation2}) over all magmas.
-{cheatsheet}
-Output format (use exact headers without any additional text or formatting):
-VERDICT: must be exactly TRUE or FALSE (in the same line).
-REASONING: must be non-empty.
-PROOF: required if VERDICT is TRUE, empty otherwise.
-COUNTEREXAMPLE: required if VERDICT is FALSE, empty otherwise.
-"""
 
 
 def compute_cache_key(
@@ -513,7 +502,7 @@ def main() -> None:
 
     print(f"Loading cheatsheet: {args.cheatsheet}")
     cheatsheet = load_cheatsheet(args.cheatsheet)
-    print(f"Cheatsheet size: {len(cheatsheet)} bytes")
+    print(f"Cheatsheet size: {len(cheatsheet.encode('utf-8'))} bytes")
 
     # Set up cache
     cache: EvalCache | None = None

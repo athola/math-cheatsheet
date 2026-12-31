@@ -14,7 +14,6 @@ import pytest
 import competition_evaluator as ce
 import decision_procedure
 from competition_evaluator import (
-    ComparisonReport,
     CompetitionEvaluator,
     EvalResult,
     _load_problems,
@@ -117,14 +116,6 @@ class TestEvalResult:
         assert result.accuracy == 0.0
         assert result.total == 0
 
-    def test_confusion_matrix_structure(self):
-        result = EvalResult.from_counts(tp=5, fp=3, tn=7, fn=2, elapsed_seconds=0.5)
-        cm = result.confusion_matrix
-        assert cm["predicted_true"]["actual_true"] == 5
-        assert cm["predicted_true"]["actual_false"] == 3
-        assert cm["predicted_false"]["actual_true"] == 2
-        assert cm["predicted_false"]["actual_false"] == 7
-
     def test_f1_score(self):
         result = EvalResult.from_counts(tp=10, fp=2, tn=80, fn=8, elapsed_seconds=1.0)
         expected_f1 = 2 * result.precision * result.recall / (result.precision + result.recall)
@@ -136,35 +127,35 @@ class TestEvalResult:
 
 
 # ---------------------------------------------------------------------------
-# evaluate_full_matrix
+# Overall result
 # ---------------------------------------------------------------------------
 
 
 class TestEvaluateFullMatrix:
     def test_returns_eval_result(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
+        result = evaluator.evaluate_matrix_with_categories()[0]
         assert isinstance(result, EvalResult)
 
     def test_total_matches_matrix_size(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
+        result = evaluator.evaluate_matrix_with_categories()[0]
         # 5x5 matrix = 25 cells, all should be evaluated (all 3 or -3)
         assert result.total == 25
 
     def test_accuracy_is_reasonable(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
+        result = evaluator.evaluate_matrix_with_categories()[0]
         # With a 5x5 test matrix the procedure should do well
         assert result.accuracy > 0.5
 
     def test_counts_sum_to_total(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
+        result = evaluator.evaluate_matrix_with_categories()[0]
         assert result.tp + result.fp + result.tn + result.fn == result.total
 
     def test_elapsed_time_recorded(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
+        result = evaluator.evaluate_matrix_with_categories()[0]
         assert result.elapsed_seconds >= 0.0
 
     def test_phase_breakdown_present(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
+        result = evaluator.evaluate_matrix_with_categories()[0]
         assert result.phase_breakdown is not None
         # At minimum P0-self should be present (diagonal)
         assert "P0-self" in result.phase_breakdown
@@ -197,26 +188,26 @@ class TestEvaluateCompetitionProblems:
 
 
 # ---------------------------------------------------------------------------
-# evaluate_by_category
+# Results per category
 # ---------------------------------------------------------------------------
 
 
 class TestEvaluateByCategory:
     def test_returns_dict_of_eval_results(self, evaluator: CompetitionEvaluator):
-        categories = evaluator.evaluate_by_category()
+        categories = evaluator.evaluate_matrix_with_categories()[1]
         assert isinstance(categories, dict)
         for key, val in categories.items():
             assert isinstance(key, str)
             assert isinstance(val, EvalResult)
 
     def test_categories_cover_all_pairs(self, evaluator: CompetitionEvaluator):
-        categories = evaluator.evaluate_by_category()
+        categories = evaluator.evaluate_matrix_with_categories()[1]
         total = sum(er.total for er in categories.values())
         # Should cover all 25 pairs in 5x5 matrix
         assert total == 25
 
     def test_known_categories_present(self, evaluator: CompetitionEvaluator):
-        categories = evaluator.evaluate_by_category()
+        categories = evaluator.evaluate_matrix_with_categories()[1]
         # Our small test set has collapse (eq2) and tautology (eq1)
         category_names = set(categories.keys())
         # At least "collapse" should be there since eq2 is collapse
@@ -239,7 +230,7 @@ class TestEvaluateByCategory:
             return float(tick["n"])
 
         monkeypatch.setattr(ce.time, "time", fake_time)
-        categories = evaluator.evaluate_by_category()
+        categories = evaluator.evaluate_matrix_with_categories()[1]
         times = sorted(r.elapsed_seconds for r in categories.values())
         # With the fake clock, every elapsed reading is a positive integer count
         # of clock ticks. An averaged implementation would produce identical
@@ -311,32 +302,6 @@ def test_competition_mode_skips_a_saved_error_page(
 
 
 # ---------------------------------------------------------------------------
-# compare_versions
-# ---------------------------------------------------------------------------
-
-
-class TestCompareVersions:
-    def test_compare_two_results(self):
-        r1 = EvalResult.from_counts(tp=80, fp=5, tn=10, fn=5, elapsed_seconds=1.0)
-        r2 = EvalResult.from_counts(tp=85, fp=3, tn=10, fn=2, elapsed_seconds=0.8)
-        report = CompetitionEvaluator.compare_versions([("v1", r1), ("v2", r2)])
-        assert isinstance(report, ComparisonReport)
-        assert len(report.results) == 2
-        assert report.best_version == "v2"
-
-    def test_compare_single_result(self):
-        r1 = EvalResult.from_counts(tp=50, fp=5, tn=40, fn=5, elapsed_seconds=1.0)
-        report = CompetitionEvaluator.compare_versions([("only", r1)])
-        assert report.best_version == "only"
-
-    def test_compare_identifies_best_accuracy(self):
-        low = EvalResult.from_counts(tp=50, fp=10, tn=30, fn=10, elapsed_seconds=2.0)
-        high = EvalResult.from_counts(tp=90, fp=2, tn=5, fn=3, elapsed_seconds=1.0)
-        report = CompetitionEvaluator.compare_versions([("low", low), ("high", high)])
-        assert report.best_version == "high"
-
-
-# ---------------------------------------------------------------------------
 # CLI argument parsing
 # ---------------------------------------------------------------------------
 
@@ -352,11 +317,6 @@ class TestCLIParsing:
         args = parser.parse_args(["--mode", "competition", "--problems", "test.jsonl"])
         assert args.mode == "competition"
         assert args.problems == "test.jsonl"
-
-    def test_compare_mode(self):
-        parser = build_parser()
-        args = parser.parse_args(["--mode", "compare"])
-        assert args.mode == "compare"
 
     def test_custom_data_paths(self):
         parser = build_parser()
@@ -379,15 +339,6 @@ class TestReportFormatting:
         assert "Recall" in report
         assert "F1" in report
         assert "TP" in report
-
-    def test_comparison_report_string(self):
-        r1 = EvalResult.from_counts(tp=80, fp=5, tn=10, fn=5, elapsed_seconds=1.0)
-        r2 = EvalResult.from_counts(tp=85, fp=3, tn=10, fn=2, elapsed_seconds=0.8)
-        report = CompetitionEvaluator.compare_versions([("v1", r1), ("v2", r2)])
-        text = report.report()
-        assert "v1" in text
-        assert "v2" in text
-        assert "Best" in text
 
 
 # ---------------------------------------------------------------------------
@@ -426,10 +377,10 @@ class TestScoring:
         return stub
 
     def test_full_matrix_counts(self, evaluator: CompetitionEvaluator, stub: _StubProcedure):
-        assert _counts(evaluator.evaluate_full_matrix()) == (3, 1, 11, 10)
+        assert _counts(evaluator.evaluate_matrix_with_categories()[0]) == (3, 1, 11, 10)
 
     def test_category_counts(self, evaluator: CompetitionEvaluator, stub: _StubProcedure):
-        assert _counts(evaluator.evaluate_by_category()["collapse"]) == (1, 0, 0, 4)
+        assert _counts(evaluator.evaluate_matrix_with_categories()[1]["collapse"]) == (1, 0, 0, 4)
 
     def test_overall_time_is_the_time_waited(
         self,

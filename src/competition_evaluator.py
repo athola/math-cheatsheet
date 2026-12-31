@@ -32,7 +32,7 @@ class EvalResult:
 
     Frozen (#43) so consumer code cannot mutate metrics after a report is
     produced. Prefer :meth:`from_counts` — the bare constructor requires every
-    derived metric (accuracy, precision, recall, f1, confusion_matrix) to be
+    derived metric (accuracy, precision, recall, f1) to be
     supplied consistently, which is easy to get wrong (#43).
     """
 
@@ -45,7 +45,6 @@ class EvalResult:
     tn: int
     fn: int
     total: int
-    confusion_matrix: dict
     elapsed_seconds: float
     phase_breakdown: dict[str, dict] | None = None
 
@@ -65,10 +64,6 @@ class EvalResult:
         precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
         recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
-        confusion_matrix = {
-            "predicted_true": {"actual_true": tp, "actual_false": fp},
-            "predicted_false": {"actual_true": fn, "actual_false": tn},
-        }
         return cls(
             accuracy=accuracy,
             precision=precision,
@@ -79,7 +74,6 @@ class EvalResult:
             tn=tn,
             fn=fn,
             total=total,
-            confusion_matrix=confusion_matrix,
             elapsed_seconds=elapsed_seconds,
             phase_breakdown=phase_breakdown,
         )
@@ -110,29 +104,6 @@ class EvalResult:
         return "\n".join(lines)
 
 
-@dataclass
-class ComparisonReport:
-    """Comparison of multiple evaluation runs."""
-
-    results: list[tuple[str, EvalResult]]
-    best_version: str
-
-    def report(self) -> str:
-        """Format a human-readable comparison report."""
-        lines = [
-            "Version Comparison",
-            "=" * 60,
-        ]
-        for name, r in self.results:
-            lines.append(
-                f"  {name:20s}  acc={r.accuracy:.4f}  prec={r.precision:.4f}"
-                f"  rec={r.recall:.4f}  f1={r.f1:.4f}  ({r.elapsed_seconds:.1f}s)"
-            )
-        lines.append("")
-        lines.append(f"Best: {self.best_version}")
-        return "\n".join(lines)
-
-
 # One hypothesis row: its counts, its counts per phase, and the seconds it took.
 RowScore = tuple[dict[str, int], dict[str, dict[str, int]], float]
 
@@ -153,10 +124,6 @@ class CompetitionEvaluator:
         self.equations = ETPEquations(equations_path)
         self.oracle = ImplicationOracle(oracle_path)
         self.procedure = DecisionProcedure(self.equations, self.oracle)
-
-    def evaluate_full_matrix(self) -> EvalResult:
-        """Evaluate against the full implication matrix with phase breakdown."""
-        return self.evaluate_matrix_with_categories()[0]
 
     def evaluate_matrix_with_categories(self) -> tuple[EvalResult, dict[str, EvalResult]]:
         """Evaluate the full matrix once; return the overall and per-category results.
@@ -262,21 +229,6 @@ class CompetitionEvaluator:
             elapsed_seconds=elapsed,
         )
 
-    def evaluate_by_category(self) -> dict[str, EvalResult]:
-        """Evaluate full matrix, broken down by hypothesis equation category."""
-        return self.evaluate_matrix_with_categories()[1]
-
-    @staticmethod
-    def compare_versions(
-        labeled_results: list[tuple[str, EvalResult]],
-    ) -> ComparisonReport:
-        """Compare multiple evaluation results and identify the best."""
-        if not labeled_results:
-            raise ValueError("Need at least one result to compare")
-
-        best_name = max(labeled_results, key=lambda x: x[1].accuracy)[0]
-        return ComparisonReport(results=labeled_results, best_version=best_name)
-
 
 def _worker_init(evaluator: CompetitionEvaluator) -> None:
     global _worker_evaluator
@@ -350,7 +302,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=["full", "competition", "compare"],
+        choices=["full", "competition"],
         default="full",
         help="Evaluation mode (default: full)",
     )
@@ -414,12 +366,6 @@ def main():
         else:
             result = evaluator.evaluate_competition_problems(args.problems)
             print(result.report())
-
-    elif args.mode == "compare":
-        print("\nRunning full matrix evaluation for comparison...")
-        result = evaluator.evaluate_full_matrix()
-        report = CompetitionEvaluator.compare_versions([("current", result)])
-        print(report.report())
 
 
 if __name__ == "__main__":

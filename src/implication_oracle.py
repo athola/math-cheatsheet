@@ -38,13 +38,14 @@ from __future__ import annotations
 import csv
 import functools
 import hashlib
-from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, NamedTuple
 
 import numpy as np
+
+from metrics_utils import update_confusion
 
 _PROVEN_TRUE: Final = 3
 _CONJECTURED_TRUE: Final = 4
@@ -335,28 +336,15 @@ class ImplicationOracle:
 
         Returns accuracy metrics.
         """
-        tp = fp = tn = fn = 0
+        counts = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
 
         for i, h_id in enumerate(self._eq_ids):
             for j, t_id in enumerate(self._col_eq_ids):
                 actual = self.decode_truth(int(self._matrix[i, j]))
-                if actual is None:
-                    continue
+                if actual is not None:
+                    update_confusion(counts, predict_fn(h_id, t_id), actual)
 
-                predicted = predict_fn(h_id, t_id)
-
-                if predicted and actual:
-                    tp += 1
-                elif predicted and not actual:
-                    fp += 1
-                elif not predicted and actual:
-                    fn += 1
-                else:
-                    tn += 1
-
-        # Matrix is now 4694x4694 with all equations including eq 1,
-        # so the loop above covers everything.
-
+        tp, fp, tn, fn = counts["tp"], counts["fp"], counts["tn"], counts["fn"]
         total = tp + fp + tn + fn
         accuracy = (tp + tn) / total if total > 0 else 0.0
 
@@ -382,29 +370,3 @@ class ImplicationOracle:
             "conj_false": int(np.sum(m == _CONJECTURED_FALSE)),
             "equation_ids": (min(self._col_eq_ids), max(self._col_eq_ids)),
         }
-
-
-if __name__ == "__main__":
-    oracle = ImplicationOracle("research/data/etp/implications.csv")
-    stats = oracle.stats()
-    print("=== Implication Oracle ===")
-    print(f"Shape: {stats['shape']}")
-    print(f"Proven TRUE:  {stats['proven_true']:,}")
-    print(f"Proven FALSE: {stats['proven_false']:,}")
-    print(f"Conj TRUE:    {stats['conj_true']:,}")
-    print(f"Conj FALSE:   {stats['conj_false']:,}")
-    print(f"Equation range: {stats['equation_ids']}")
-
-    # Test some known implications
-    print("\n=== Spot checks ===")
-    for h, t in [(2, 43), (43, 2), (2, 2), (1, 1), (1, 43)]:
-        result = oracle.query(h, t)
-        print(f"  E{h} => E{t}: {result}")
-
-    # Classification distribution
-    classes: Counter[str] = Counter()
-    for eq_id in oracle._col_eq_ids:
-        classes[oracle.classify(eq_id)] += 1
-    print("\n=== Classification ===")
-    for cls, count in classes.most_common():
-        print(f"  {cls}: {count}")

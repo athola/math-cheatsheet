@@ -7,6 +7,7 @@ requiring API keys or network access.
 import json
 import logging
 import random
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -878,6 +879,17 @@ class TestMain:
             pytest.fail(f"main() did not exit cleanly: {exc!r}")
         assert code == 1
         assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+    def test_reports_the_cheatsheet_size_in_bytes(
+        self, run_main, monkeypatch, fake_sdk, capsys, tmp_path
+    ):
+        """The competition limit is in bytes, and ``◇`` takes three of them."""
+        sheet = tmp_path / "symbols.txt"
+        sheet.write_text("x ◇ y", encoding="utf-8")
+        monkeypatch.setattr("sys.argv", [*sys.argv, "--cheatsheet", str(sheet)])
+        self._use_client(monkeypatch, fake_sdk, [self._reply("VERDICT: TRUE")] * 2)
+        llm_evaluator.main()
+        assert "Cheatsheet size: 7 bytes" in capsys.readouterr().out
 
     def test_paid_replies_are_saved_when_the_run_aborts(self, run_main, monkeypatch, fake_sdk):
         replies = [self._reply("VERDICT: TRUE"), fake_sdk.AuthenticationError("revoked")]
