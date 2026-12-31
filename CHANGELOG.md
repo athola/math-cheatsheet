@@ -98,9 +98,6 @@ Version 0.2.2 was never released, and its changes are included here.
   when the SDK or `ANTHROPIC_API_KEY` is missing;
   the CLI `main()` translates the exception to a process exit so
   the script behaviour is unchanged (#51)
-- `ImplicationOracle.equivalence_classes` returns a `MappingProxyType`
-  view over `frozenset` values; the cached row-profile mapping can no
-  longer be corrupted by callers via `.discard`/`.add` (#52)
 - `parse_verdict` emits `logger.warning` when a `VERDICT:` line is
   present but unparseable, distinguishing LLM-compliance failures from
   the legitimate "no verdict line at all" case (#52)
@@ -128,18 +125,14 @@ Version 0.2.2 was never released, and its changes are included here.
 - `competition_evaluator` scores the full matrix on all cores, in about two
   minutes on 16 cores. It skips a problem file that holds something else, such
   as a saved login error, and says so
-- `DecisionProcedure.evaluate` scores large matrices on all cores. The
-  full matrix takes minutes instead of hours, so the `slow` accuracy
-  tests can be run
+- The `slow` accuracy tests check the scorer behind `make evaluate-matrix`,
+  and take minutes instead of hours
 - `PredictionResult.phase` is validated against the known phases in
   `__post_init__`. A typo like
   `"P6-defualt"` fails fast at construction time rather than slipping
   through string-literal comparisons (#53)
 - `ImplicationOracle._VALID_VALUES` annotated `Final` and derived from
   a single `_ENCODING` source-of-truth shared with `decode_truth` (#53)
-- `_equiv_data` returns `_EquivData(eq_to_class, classes_by_id)`
-  NamedTuple instead of a positional `tuple[dict, dict]` whose `[0]`
-  vs `[1]` indexing was bug-prone (#53)
 - `Magma.from_dict_operation` accepts `carrier=None` and infers size
   from the dict keys; the parameter was previously redundant because
   `range(size)` was the only legal value (#55)
@@ -211,6 +204,23 @@ Version 0.2.2 was never released, and its changes are included here.
   the same
 - The training-set options of `cheatsheet_harness`
 - `get_counterexample` in `tla_bridge` and its fixed table of examples
+- Code that only the tests used. The magma searches, `explore_magmas.py` and
+  `search_counterexample` in `tla_bridge`, are now part of
+  `tests/test_magma_generation.py`. These are gone:
+  - `DecisionProcedure.evaluate` and `ImplicationOracle.accuracy_of`; use
+    `make evaluate-matrix`, or
+    `CompetitionEvaluator.evaluate_matrix_with_categories` in Python
+  - `implies`, `classify`, `get_equation` and `equation_info` of `ETPDataset`;
+    use its `oracle` and `equations`
+  - `query_raw`, `stats`, `col_true_count` and `equivalence_classes` of
+    `ImplicationOracle`
+  - `parse_term`, `Term.size`, `total_ops` of both `Equation` classes,
+    `max_depth` of the one in `equation_analyzer`, and
+    `Magma.to_dict_operation`
+  - `evaluate_equation` and `to_python_magma` in `tla_bridge`
+- The `max_problems` parameter of `evaluate_with_llm`, which repeated the
+  number of problems already chosen. `cache` moves up one place, so pass it by
+  name
 - TLA+ modules that TLC could not check, and the Lean file `Implication.lean`,
   which held no proofs
 - The dependencies `pandas`, `networkx` and `openai`, the `notebook` extra and
@@ -258,10 +268,8 @@ Version 0.2.2 was never released, and its changes are included here.
 - `counterexample_db` raises on an unreadable record and saves
   atomically. Before, it dropped the rest of the file and reported those
   implications as always true
-- `search_counterexample` and `check_property` in `tla_bridge` raise
-  when they cannot reach a verdict instead of returning one
-- `explore_magmas` reports the full number of counterexamples and counts
-  groups; it had stopped at 100 and always reported 0
+- `check_property` in `tla_bridge` raises when it cannot reach a verdict
+  instead of returning one
 - `generate_lean_proofs` proves that `x = x` does not imply a law, where it
   wrote a `sorry` stub. `analyze_implication` now returns the counterexample
   for these pairs

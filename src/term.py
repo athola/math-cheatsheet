@@ -77,13 +77,6 @@ class Term:
         lt, rt = self._lr()
         return 1 + max(lt.depth(), rt.depth())
 
-    def size(self) -> int:
-        """Count the number of ``*`` operations."""
-        if self.is_var:
-            return 0
-        lt, rt = self._lr()
-        return 1 + lt.size() + rt.size()
-
     def substitute(self, mapping: dict[str, Term]) -> Term:
         if self.is_var:
             return mapping.get(self.name, self)
@@ -204,15 +197,6 @@ def _parse_primary(tokens: list[str], pos: int) -> tuple[Term, int]:
     raise ValueError(f"Unexpected token '{tokens[pos]}' at position {pos}")
 
 
-def parse_term(text: str) -> Term:
-    """Parse a single term expression (no ``=``)."""
-    tokens = _tokenize(text)
-    result, pos = _parse_expr(tokens, 0)
-    if pos != len(tokens):
-        raise ValueError(f"Unexpected trailing tokens at position {pos}: {tokens[pos:]}")
-    return result
-
-
 def parse_equation_terms(text: str) -> tuple[Term, Term]:
     """Parse an equation string into ``(lhs_term, rhs_term)``.
 
@@ -243,6 +227,5 @@ __all__ = [
     "forces_collapse",
     "match_pattern",
     "is_instance",
-    "parse_term",
     "parse_equation_terms",
 ]

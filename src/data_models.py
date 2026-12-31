@@ -69,12 +69,6 @@ class Magma:
             result += f"{i}| " + " ".join(f"{self.op(i, j)}" for j in range(self.size)) + "\n"
         return result
 
-    def to_dict_operation(self) -> dict[str, int]:
-        """Convert Cayley table to dict representation for JSON serialization."""
-        return {
-            f"{a},{b}": self.operation[a][b] for a in range(self.size) for b in range(self.size)
-        }
-
     @classmethod
     def from_dict_operation(
         cls,

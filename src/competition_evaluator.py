@@ -18,12 +18,15 @@ from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
-import decision_procedure
 from decision_procedure import DecisionProcedure
 from etp_equations import ETPEquations
 from implication_oracle import ImplicationOracle
 from metrics_utils import update_confusion
+
+# Below this many equations, starting worker processes costs more than it saves.
+_PARALLEL_FROM: Final = 200
 
 
 @dataclass(frozen=True)
@@ -173,7 +176,7 @@ class CompetitionEvaluator:
     def _score_rows(self) -> Iterable[RowScore]:
         """Score every hypothesis row in order, on all cores when there are many."""
         rows = range(len(self.oracle._eq_ids))
-        if len(rows) < decision_procedure._PARALLEL_FROM:
+        if len(rows) < _PARALLEL_FROM:
             yield from map(self._score_row, rows)
             return
 

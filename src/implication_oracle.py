@@ -41,11 +41,9 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, NamedTuple
+from typing import Final
 
 import numpy as np
-
-from metrics_utils import update_confusion
 
 _PROVEN_TRUE: Final = 3
 _CONJECTURED_TRUE: Final = 4
@@ -63,13 +61,6 @@ _ENCODING: Final[Mapping[int, bool]] = MappingProxyType(
     }
 )
 _TRUE_CODES: Final = tuple(code for code, truth in _ENCODING.items() if truth)
-
-
-class _EquivData(NamedTuple):
-    """Equivalence-class views over the implication matrix."""
-
-    eq_to_class: dict[int, int]
-    classes_by_id: dict[int, frozenset[int]]
 
 
 class ImplicationOracle:
@@ -193,44 +184,23 @@ class ImplicationOracle:
         self._eq_to_col = {eq_id: j for j, eq_id in enumerate(self._col_eq_ids)}
 
     @functools.cached_property
-    def _equiv_data(self) -> _EquivData:
-        """Build equivalence class maps on first use.
+    def _eq_to_class(self) -> dict[int, int]:
+        """Map each equation to its equivalence class, built on first use.
 
         Two equations are equivalent when their rows agree on what is TRUE.
         Whether an entry is proven or conjectured does not matter: comparing
         raw codes would split one class into several.
         """
         truth = np.isin(self._matrix, _TRUE_CODES)
-        eq_to_equiv: dict[int, int] = {}
-        equiv_classes_mut: dict[int, set[int]] = {}
-        row_hash_to_class: dict[bytes, int] = {}
-        class_id = 0
-        for i, eq_id in enumerate(self._eq_ids):
-            row_bytes = truth[i].tobytes()
-            if row_bytes not in row_hash_to_class:
-                row_hash_to_class[row_bytes] = class_id
-                class_id += 1
-            cid = row_hash_to_class[row_bytes]
-            eq_to_equiv[eq_id] = cid
-            equiv_classes_mut.setdefault(cid, set()).add(eq_id)
-        equiv_classes: dict[int, frozenset[int]] = {
-            cid: frozenset(members) for cid, members in equiv_classes_mut.items()
+        class_of_row: dict[bytes, int] = {}
+        return {
+            eq_id: class_of_row.setdefault(row.tobytes(), len(class_of_row))
+            for eq_id, row in zip(self._eq_ids, truth)
         }
-        return _EquivData(eq_to_class=eq_to_equiv, classes_by_id=equiv_classes)
 
     def equivalence_class(self, eq_id: int) -> int | None:
         """Return the equivalence class ID for an equation, or None if out of range."""
-        return self._equiv_data.eq_to_class.get(eq_id)
-
-    @property
-    def equivalence_classes(self) -> Mapping[int, frozenset[int]]:
-        """Return all equivalence classes: class_id -> frozenset of equation IDs.
-
-        The mapping itself is a :class:`types.MappingProxyType` view so callers
-        cannot insert/replace classes; the values are :class:`frozenset` so
-        callers cannot mutate class membership.
-        """
-        return MappingProxyType(self._equiv_data.classes_by_id)
+        return self._eq_to_class.get(eq_id)
 
     @property
     def num_equations(self) -> int:
@@ -264,27 +234,10 @@ class ImplicationOracle:
         """
         return _ENCODING.get(val)  # type: ignore[arg-type]  # NumPy integers hash like ints
 
-    def query_raw(self, hypothesis_id: int, target_id: int) -> int:
-        """Return raw matrix value (3, -3, 4, -4).
-
-        Raises ``KeyError`` when either id is out of range.
-        """
-        row = self._eq_to_row.get(hypothesis_id)
-        col = self._eq_to_col.get(target_id)
-        if row is None or col is None:
-            raise KeyError(
-                f"Equation id out of range in query_raw: hypothesis_id={hypothesis_id},"
-                f" target_id={target_id}; valid range is"
-                f" [{min(self._eq_ids)}, {max(self._eq_ids)}]."
-            )
-        return int(self._matrix[row, col])
-
     def row_true_count(self, eq_id: int) -> int:
         """How many equations does eq_id imply?
 
-        Raises ``KeyError`` when ``eq_id`` is not in the matrix (consistent
-        with ``query_raw``). Callers that need a default of
-        zero can wrap in ``try/except KeyError``.
+        Raises ``KeyError`` when ``eq_id`` is not in the matrix.
         """
         row = self._eq_to_row.get(eq_id)
         if row is None:
@@ -293,20 +246,6 @@ class ImplicationOracle:
                 f" [{min(self._eq_ids)}, {max(self._eq_ids)}]."
             )
         return int(np.isin(self._matrix[row], _TRUE_CODES).sum())
-
-    def col_true_count(self, eq_id: int) -> int:
-        """How many equations imply eq_id?
-
-        Raises ``KeyError`` when ``eq_id`` is not in the matrix (consistent
-        with ``query_raw``).
-        """
-        col = self._eq_to_col.get(eq_id)
-        if col is None:
-            raise KeyError(
-                f"col_true_count: equation {eq_id} not in range"
-                f" [{min(self._col_eq_ids)}, {max(self._col_eq_ids)}]."
-            )
-        return int(np.isin(self._matrix[:, col], _TRUE_CODES).sum())
 
     def is_collapse(self, eq_id: int) -> bool:
         """Does this equation imply ALL others (force |M|=1)?"""
@@ -325,45 +264,3 @@ class ImplicationOracle:
         if n <= 1000:
             return "mid"
         return "strong"
-
-    def accuracy_of(self, predict_fn) -> dict[str, object]:
-        """Evaluate a prediction function against the full matrix.
-
-        predict_fn(hypothesis_id, target_id) -> bool
-
-        Returns accuracy metrics.
-        """
-        counts = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
-
-        for i, h_id in enumerate(self._eq_ids):
-            for j, t_id in enumerate(self._col_eq_ids):
-                actual = self.decode_truth(int(self._matrix[i, j]))
-                if actual is not None:
-                    update_confusion(counts, predict_fn(h_id, t_id), actual)
-
-        tp, fp, tn, fn = counts["tp"], counts["fp"], counts["tn"], counts["fn"]
-        total = tp + fp + tn + fn
-        accuracy = (tp + tn) / total if total > 0 else 0.0
-
-        return {
-            "accuracy": accuracy,
-            "tp": tp,
-            "fp": fp,
-            "tn": tn,
-            "fn": fn,
-            "precision": tp / (tp + fp) if (tp + fp) > 0 else 0.0,
-            "recall": tp / (tp + fn) if (tp + fn) > 0 else 0.0,
-            "total": total,
-        }
-
-    def stats(self) -> dict:
-        """Return summary statistics about the matrix."""
-        m = self._matrix
-        return {
-            "shape": m.shape,
-            "proven_true": int(np.sum(m == _PROVEN_TRUE)),
-            "proven_false": int(np.sum(m == _PROVEN_FALSE)),
-            "conj_true": int(np.sum(m == _CONJECTURED_TRUE)),
-            "conj_false": int(np.sum(m == _CONJECTURED_FALSE)),
-            "equation_ids": (min(self._col_eq_ids), max(self._col_eq_ids)),
-        }

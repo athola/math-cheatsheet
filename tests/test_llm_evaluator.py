@@ -534,8 +534,8 @@ class TestEvaluateWithLLMCaching:
         cache = EvalCache(tmp_path / "cache.json")
         problems = self._make_problems()[:1]
 
-        first = llm_evaluator.evaluate_with_llm(problems, "cs", "model-a", None, cache, client)
-        second = llm_evaluator.evaluate_with_llm(problems, "cs", "model-b", None, cache, client)
+        first = llm_evaluator.evaluate_with_llm(problems, "cs", "model-a", cache, client)
+        second = llm_evaluator.evaluate_with_llm(problems, "cs", "model-b", cache, client)
 
         assert first["results"][0]["predicted"] is True
         assert second["cache_hits"] == 0

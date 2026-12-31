@@ -13,7 +13,7 @@ from unittest import mock
 
 import pytest
 
-import decision_procedure
+from competition_evaluator import CompetitionEvaluator, EvalResult
 from decision_procedure import DecisionProcedure, PredictionResult
 from equation_analyzer import (
     AnalysisResult,
@@ -217,26 +217,14 @@ class TestStructuralUnknownFallthrough:
         assert result.phase == "P6-default"
 
 
-class TestPredictBoolAndEvaluate:
-    """Coverage: predict_bool one-liner and evaluate() oracle dispatch."""
+class TestPredictBool:
+    """Coverage: predict_bool one-liner."""
 
     def test_predict_bool_returns_only_the_prediction(self, proc: DecisionProcedure):
         # P0-self for (1, 1) returns True regardless of phase metadata.
         assert proc.predict_bool(1, 1) is True
         # (3, 4) is FALSE per the synthetic oracle.
         assert proc.predict_bool(3, 4) is False
-
-    def test_evaluate_returns_oracle_metrics_when_oracle_present(self, proc: DecisionProcedure):
-        result = proc.evaluate()
-        # Oracle.accuracy_of returns a dict with the standard keys.
-        assert {"accuracy", "tp", "fp", "tn", "fn", "precision", "recall"} <= result.keys()
-        # Synthetic 5x5 matrix is fully decidable; total must equal 25.
-        assert result["total"] == 25
-
-    def test_evaluate_without_oracle_raises(self, eqs: ETPEquations):
-        proc_no_oracle = DecisionProcedure(eqs, oracle=None)
-        with pytest.raises(ValueError, match="Need oracle for evaluation"):
-            proc_no_oracle.evaluate()
 
 
 class TestPhase5cStructuralFalse:
@@ -326,20 +314,6 @@ class TestWithoutOracle:
         assert result.prediction is True
 
 
-class TestEvaluate:
-    def test_parallel_evaluation_gives_the_same_metrics(
-        self, proc: DecisionProcedure, monkeypatch: pytest.MonkeyPatch
-    ):
-        serial = proc.evaluate()
-        assert 0 < serial["tp"] < serial["total"]
-        monkeypatch.setattr(decision_procedure, "_PARALLEL_FROM", 1)
-        with mock.patch.object(
-            decision_procedure, "ProcessPoolExecutor", wraps=decision_procedure.ProcessPoolExecutor
-        ) as pool:
-            assert proc.evaluate() == serial
-        pool.assert_called_once()
-
-
 class TestPhaseEquivClass:
     """Test the equivalence class phase (P5a) in the decision procedure."""
 
@@ -421,28 +395,24 @@ class TestFullMatrixAccuracy:
 
     @pytest.fixture(scope="class")
     @classmethod
-    def full_proc(cls) -> DecisionProcedure:
+    def result(cls) -> EvalResult:
+        """What ``make evaluate-matrix`` reports."""
         eqs_path = DATA_DIR / "equations.txt"
         csv_path = DATA_DIR / "implications.csv"
         if not eqs_path.exists() or not csv_path.exists():
             pytest.skip("Full dataset not available")
-        eqs = ETPEquations(eqs_path)
-        oracle = ImplicationOracle(csv_path)
-        return DecisionProcedure(eqs, oracle)
+        overall, _ = CompetitionEvaluator(
+            str(eqs_path), str(csv_path)
+        ).evaluate_matrix_with_categories()
+        return overall
 
-    @pytest.fixture(scope="class")
-    @classmethod
-    def result(cls, full_proc: DecisionProcedure) -> dict[str, object]:
-        return full_proc.evaluate()
-
-    def test_accuracy_at_least_98_percent(self, result: dict[str, object]):
+    def test_accuracy_at_least_98_percent(self, result: EvalResult):
         """The threshold of the CI accuracy gate, on every pair."""
-        accuracy = result["accuracy"]
-        assert accuracy >= 0.98, f"Accuracy {accuracy:.4f} is below 98%"
+        assert result.accuracy >= 0.98, f"Accuracy {result.accuracy:.4f} is below 98%"
 
-    def test_every_pair_is_scored_and_no_true_is_wrong(self, result: dict[str, object]):
+    def test_every_pair_is_scored_and_no_true_is_wrong(self, result: EvalResult):
         """TRUE is only answered with a proof, so one false positive is a bug."""
-        assert (result["total"], result["fp"]) == (4694**2, 0)
+        assert (result.total, result.fp) == (4694**2, 0)
 
 
 class TestProcedureAndAnalyzerAgree:

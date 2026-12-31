@@ -157,14 +157,6 @@ class TestSerializationRoundtrip:
         assert reconstructed.operation == m.operation
 
     @given(m=magmas())
-    def test_to_dict_operation_json_serializable(self, m: Magma):
-        """to_dict_operation returns string keys suitable for JSON."""
-        d = m.to_dict_operation()
-        for key in d:
-            assert isinstance(key, str)
-        assert len(d) == m.size * m.size
-
-    @given(m=magmas())
     def test_dict_roundtrip_preserves_properties(self, m: Magma):
         """Algebraic properties survive serialization roundtrip."""
         op_dict = {(a, b): m.operation[a][b] for a in range(m.size) for b in range(m.size)}

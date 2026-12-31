@@ -160,40 +160,6 @@ class TestTermProperties:
         assert eq.variables() == {"x", "y", "z"}
 
     @pytest.mark.unit
-    def test_depth_calculation(self):
-        """
-        Scenario: Calculate nesting depth
-        Given equations of different depths
-        When I compute max_depth
-        Then deeper nesting gives higher values
-        """
-        eq1 = parse_equation("x = y")
-        assert eq1.max_depth() == 0
-
-        eq2 = parse_equation("x * y = y * x")
-        assert eq2.max_depth() == 1
-
-        eq3 = parse_equation("x * (y * z) = (x * y) * z")
-        assert eq3.max_depth() == 2
-
-    @pytest.mark.unit
-    def test_operation_count(self):
-        """
-        Scenario: Count * operations
-        Given equations with different numbers of operations
-        When I compute total_ops
-        Then I get the correct count
-        """
-        eq1 = parse_equation("x = x")
-        assert eq1.total_ops() == 0
-
-        eq2 = parse_equation("x * y = y * x")
-        assert eq2.total_ops() == 2
-
-        eq3 = parse_equation("x * (y * z) = (x * y) * z")
-        assert eq3.total_ops() == 4
-
-    @pytest.mark.unit
     def test_term_substitution(self):
         """
         Scenario: Substitute a variable with a term

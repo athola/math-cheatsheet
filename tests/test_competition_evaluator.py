@@ -12,7 +12,6 @@ from unittest import mock
 import pytest
 
 import competition_evaluator as ce
-import decision_procedure
 from competition_evaluator import (
     CompetitionEvaluator,
     EvalResult,
@@ -233,12 +232,17 @@ def test_parallel_scoring_gives_the_same_results(
 
     serial = untimed(evaluator.evaluate_matrix_with_categories())
     assert 0 < serial[0].tp < serial[0].total
-    monkeypatch.setattr(decision_procedure, "_PARALLEL_FROM", 1)
-    with mock.patch.object(
-        ce, "ProcessPoolExecutor", wraps=decision_procedure.ProcessPoolExecutor
-    ) as pool:
+    monkeypatch.setattr(ce, "_PARALLEL_FROM", 1)
+    with mock.patch.object(ce, "ProcessPoolExecutor", wraps=ce.ProcessPoolExecutor) as pool:
         assert untimed(evaluator.evaluate_matrix_with_categories()) == serial
     pool.assert_called_once()
+
+
+def test_cells_without_an_answer_are_not_scored(evaluator: CompetitionEvaluator):
+    """The loader rejects such cells, so put one straight into the matrix."""
+    everything = evaluator.evaluate_matrix_with_categories()[0].total
+    evaluator.oracle._matrix[0, 0] = 0
+    assert evaluator.evaluate_matrix_with_categories()[0].total == everything - 1
 
 
 def test_competition_mode_fails_when_there_are_no_problem_files(

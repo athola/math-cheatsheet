@@ -87,26 +87,18 @@ class TestQuery:
         assert oracle.query(3, 3) is True
         assert oracle.query(3, 4) is False
 
+    def test_columns_are_targets(self, oracle: ImplicationOracle):
+        """Every law implies the tautology; only the collapse law implies itself."""
+        assert [h for h in range(1, 5) if oracle.query(h, 1)] == [1, 2, 3, 4]
+        assert [h for h in range(1, 5) if oracle.query(h, 2)] == [2]
+
     def test_out_of_range_returns_none(self, oracle: ImplicationOracle):
         assert oracle.query(0, 1) is None
         assert oracle.query(1, 5) is None
         assert oracle.query(99, 99) is None
 
 
-class TestQueryRaw:
-    def test_returns_raw_value(self, oracle: ImplicationOracle):
-        assert oracle.query_raw(1, 1) == 3
-        assert oracle.query_raw(1, 2) == -3
-
-    def test_out_of_range_raises_keyerror(self, oracle: ImplicationOracle):
-        """Regression #31: query_raw must raise instead of returning 0."""
-        with pytest.raises(KeyError, match="out of range"):
-            oracle.query_raw(99, 1)
-        with pytest.raises(KeyError, match="out of range"):
-            oracle.query_raw(1, 99)
-
-
-class TestRowColCounts:
+class TestRowCounts:
     def test_tautology_row_count(self, oracle: ImplicationOracle):
         assert oracle.row_true_count(1) == 1
 
@@ -118,22 +110,9 @@ class TestRowColCounts:
         assert oracle.row_true_count(4) == 2
 
     def test_out_of_range_row_count_raises(self, oracle: ImplicationOracle):
-        """Unknown ID raises KeyError, consistent with query_raw (regression #31)."""
+        """Unknown ID raises KeyError instead of counting 0 (regression #31)."""
         with pytest.raises(KeyError, match="99"):
             oracle.row_true_count(99)
-
-    def test_tautology_col_count(self, oracle: ImplicationOracle):
-        """Everything implies the tautology."""
-        assert oracle.col_true_count(1) == 4
-
-    def test_collapse_col_count(self, oracle: ImplicationOracle):
-        """Only collapse implies itself here."""
-        assert oracle.col_true_count(2) == 1
-
-    def test_out_of_range_col_count_raises(self, oracle: ImplicationOracle):
-        """Unknown ID raises KeyError, consistent with query_raw (regression #31)."""
-        with pytest.raises(KeyError, match="99"):
-            oracle.col_true_count(99)
 
 
 class TestClassification:
@@ -151,49 +130,6 @@ class TestClassification:
         assert oracle.is_collapse(2) is True
         assert oracle.is_collapse(1) is False
         assert oracle.is_collapse(3) is False
-
-
-class TestStats:
-    def test_stats_keys(self, oracle: ImplicationOracle):
-        stats = oracle.stats()
-        assert "shape" in stats
-        assert "proven_true" in stats
-        assert "proven_false" in stats
-        assert stats["equation_ids"] == (1, 4)
-
-    def test_stats_counts(self, oracle: ImplicationOracle):
-        stats = oracle.stats()
-        assert stats["proven_true"] == 9  # count of 3s: 1+4+2+2
-        assert stats["proven_false"] == 7  # count of -3s: 3+0+2+2
-        assert stats["conj_true"] == 0
-        assert stats["conj_false"] == 0
-
-
-class TestAccuracyOf:
-    def test_perfect_predictor(self, oracle: ImplicationOracle):
-        """A predictor that always matches the oracle gets 100% accuracy."""
-        result = oracle.accuracy_of(lambda h, t: oracle.query(h, t))
-        assert result["accuracy"] == 1.0
-        assert result["fp"] == 0
-        assert result["fn"] == 0
-
-    def test_always_true_predictor(self, oracle: ImplicationOracle):
-        """Always-true predictor gets all TPs right but many FPs."""
-        result = oracle.accuracy_of(lambda _h, _t: True)
-        assert result["tp"] == 9
-        assert result["fp"] == 7
-        assert result["tn"] == 0
-        assert result["fn"] == 0
-        assert result["recall"] == 1.0
-
-    def test_always_false_predictor(self, oracle: ImplicationOracle):
-        """Always-false predictor gets all TNs right but many FNs."""
-        result = oracle.accuracy_of(lambda _h, _t: False)
-        assert result["tp"] == 0
-        assert result["fp"] == 0
-        assert result["tn"] == 7
-        assert result["fn"] == 9
-        assert result["precision"] == 0.0
 
 
 class TestConjValueHandling:
@@ -247,56 +183,12 @@ class TestEquivalenceClass:
         csv_path.write_text("3,4,-3\n4,3,-4\n3,3,3\n", encoding="utf-8")
         oracle = ImplicationOracle(csv_path)
         assert oracle.equivalence_class(1) == oracle.equivalence_class(2)
-        assert set(oracle.equivalence_classes.values()) == {frozenset({1, 2}), frozenset({3})}
+        assert oracle.equivalence_class(1) != oracle.equivalence_class(3)
 
     def test_out_of_range_returns_none(self, oracle: ImplicationOracle):
         """Out-of-range equation ID returns None."""
         assert oracle.equivalence_class(99) is None
         assert oracle.equivalence_class(0) is None
-
-    def test_equivalence_classes_property(self, tmp_path: Path):
-        """The equivalence_classes property returns a dict of class_id -> set of eq_ids."""
-        csv_path = tmp_path / "equiv.csv"
-        matrix = [
-            [3, -3, 3, -3],  # Eq1
-            [3, 3, 3, 3],  # Eq2
-            [3, -3, 3, -3],  # Eq3: same as Eq1
-            [3, -3, -3, 3],  # Eq4
-        ]
-        with open(csv_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            for row in matrix:
-                writer.writerow(row)
-        oracle = ImplicationOracle(csv_path)
-
-        classes = oracle.equivalence_classes
-        # Find class containing Eq1 and Eq3
-        eq1_class = oracle.equivalence_class(1)
-        assert eq1_class is not None
-        assert classes[eq1_class] == {1, 3}
-        # Eq2 and Eq4 are singletons
-        eq2_class = oracle.equivalence_class(2)
-        assert eq2_class is not None
-        assert classes[eq2_class] == {2}
-
-    def test_equivalence_classes_values_are_immutable(self, oracle: ImplicationOracle):
-        """Returned class members must be frozenset (#52).
-
-        With plain sets, ``oracle.equivalence_classes[cid].discard(eq_id)``
-        would silently corrupt the cached row-profile mapping.
-        """
-        classes = oracle.equivalence_classes
-        for cid, members in classes.items():
-            assert isinstance(members, frozenset), (
-                f"class {cid} members are {type(members).__name__}, expected frozenset"
-            )
-
-    def test_equivalence_classes_dict_is_immutable(self, oracle: ImplicationOracle):
-        """The outer mapping must also reject mutation (#52)."""
-        classes = oracle.equivalence_classes
-        # MappingProxyType raises TypeError on mutation; a plain dict would not.
-        with pytest.raises(TypeError):
-            classes[999] = frozenset({999})  # type: ignore[index]
 
 
 class TestVerifyDigestEarlyReturn:
@@ -315,27 +207,6 @@ class TestVerifyDigestEarlyReturn:
             assert oracle._verify_digest() is None
         finally:
             oracle._expected_sha256 = original
-
-
-class TestAccuracyOfNoneSentinel:
-    """``accuracy_of`` skips matrix cells where
-    decode_truth returns None. The CSV validator normally rejects such
-    values at load time; mutate the matrix directly to exercise the
-    defensive skip.
-    """
-
-    def test_accuracy_of_skips_undefined_cells(self, oracle: ImplicationOracle):
-        # Inject an out-of-encoding value (0) directly into the matrix.
-        # The accuracy_of loop must skip it via the `actual is None` guard.
-        original_value = int(oracle._matrix[0, 0])
-        oracle._matrix[0, 0] = 0
-        try:
-            result = oracle.accuracy_of(lambda h, t: True)
-            # The skipped cell reduces the total by 1 vs a fully-defined
-            # 4x4 matrix (16 cells → 15 counted).
-            assert result["total"] == 15
-        finally:
-            oracle._matrix[0, 0] = original_value
 
 
 class TestEncodingSingleSourceOfTruth:
@@ -482,11 +353,3 @@ class TestSha256Verification:
         """Default behaviour without kwarg or sidecar must not break loading."""
         oracle = ImplicationOracle(oracle_csv)
         assert oracle.shape == (4, 4)
-
-
-def test_accuracy_of_a_single_pair(tmp_path):
-    """Given a 1x1 matrix, When predicted correctly, Then the accuracy is 1, not 0."""
-    path = tmp_path / "one.csv"
-    path.write_text("3\n", encoding="utf-8")
-    metrics = ImplicationOracle(path).accuracy_of(lambda _h, _t: True)
-    assert (metrics["total"], metrics["accuracy"]) == (1, 1.0)

@@ -5,7 +5,7 @@ a binary operation ◇). Line N of equations.txt is Equation N.
 
 Structural features extracted:
 - Variable set and count
-- Term depth and operation count
+- Term depth
 - Collapse detection (forces |M|=1)
 - Tautology detection (LHS == RHS)
 - Whether LHS is a single variable
@@ -55,10 +55,6 @@ class Equation:
     @cached_property
     def max_depth(self) -> int:
         return max(self.lhs.depth(), self.rhs.depth())
-
-    @cached_property
-    def total_ops(self) -> int:
-        return self.lhs.size() + self.rhs.size()
 
     @property
     def lhs_is_var(self) -> bool:
@@ -165,11 +161,7 @@ class ETPEquations:
 
 
 class ETPDataset:
-    """Unified query interface combining ETPEquations + ImplicationOracle.
-
-    Provides one-stop access to structural features, implication queries,
-    and classifications for the full ETP dataset.
-    """
+    """The equations and the implication matrix, loaded together."""
 
     def __init__(
         self,
@@ -178,37 +170,6 @@ class ETPDataset:
     ):
         self.equations = ETPEquations(equations_path)
         self.oracle = ImplicationOracle(implications_path)
-
-    def implies(self, hypothesis_id: int, target_id: int) -> bool | None:
-        """Query whether hypothesis implies target."""
-        result: bool | None = self.oracle.query(hypothesis_id, target_id)
-        return result
-
-    def classify(self, eq_id: int) -> str:
-        """Oracle-based classification (collapse/tautology/weak/mid/strong)."""
-        result: str = self.oracle.classify(eq_id)
-        return result
-
-    def get_equation(self, eq_id: int) -> Equation:
-        """Retrieve the parsed equation object."""
-        return self.equations[eq_id]
-
-    def equation_info(self, eq_id: int) -> dict:
-        """Return combined structural + oracle info for an equation."""
-        eq = self.equations[eq_id]
-        return {
-            "id": eq_id,
-            "text": eq.text,
-            "var_count": eq.var_count,
-            "max_depth": eq.max_depth,
-            "total_ops": eq.total_ops,
-            "is_tautology": eq.is_tautology,
-            "variables": sorted(eq.variables),
-            "structural_class": self.equations.classify_structural(eq_id),
-            "oracle_class": self.oracle.classify(eq_id),
-            "implies_count": self.oracle.row_true_count(eq_id),
-            "implied_by_count": self.oracle.col_true_count(eq_id),
-        }
 
     def summary(self) -> dict:
         """Return dataset-level summary statistics."""

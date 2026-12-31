@@ -9,7 +9,7 @@ import pytest
 import equation_analyzer
 import etp_equations
 import term
-from term import NodeType, Term, op, parse_equation_terms, parse_term, var
+from term import NodeType, Term, op, parse_equation_terms, var
 
 
 class TestCanonicalTerm:
@@ -113,27 +113,6 @@ class TestParserErrorPaths:
             Term(NodeType.OP)
 
 
-class TestParseTermStandalone:
-    """Coverage: parse_term entry point and the trailing-tokens guard.
-
-    parse_term is the single-term variant of parse_equation_terms (no '=');
-    it shares _parse_expr but adds its own trailing-tokens validation.
-    """
-
-    @pytest.mark.unit
-    def test_parse_term_round_trip(self):
-        result = parse_term("(x * y) * z")
-        # str() round-trip preserves the parenthesised form.
-        assert str(result) == "((x * y) * z)"
-
-    @pytest.mark.unit
-    def test_parse_term_rejects_trailing_tokens(self):
-        # 'x y' tokenises to ['x', 'y']; _parse_expr consumes 'x' and
-        # leaves 'y' unconsumed — parse_term must reject.
-        with pytest.raises(ValueError, match="trailing tokens"):
-            parse_term("x y")
-
-
 class TestLrDefensiveGuardWhenInvariantBypassed:
     """``_lr`` raises on an OP node that lost a child.
 
@@ -162,8 +141,8 @@ def test_terms_cannot_be_changed():
     assert {x: 1}[var("x")] == 1
 
 
-class TestTermDepthAndSize:
-    """Direct depth/size coverage on OP nodes."""
+class TestTermDepth:
+    """Direct depth coverage on OP nodes."""
 
     @pytest.mark.unit
     def test_depth_of_leaf_is_zero(self):
@@ -180,17 +159,6 @@ class TestTermDepthAndSize:
         # Shape: ((x*y)*z) — left branch is 2 deep, right is 0.
         t = op(op(var("x"), var("y")), var("z"))
         assert t.depth() == 2
-
-    @pytest.mark.unit
-    def test_size_counts_ops_not_leaves(self):
-        """``size()`` counts binary operations, not variables."""
-        # Shape: (x*y)*(z*w) — three ops.
-        t = op(op(var("x"), var("y")), op(var("z"), var("w")))
-        assert t.size() == 3
-
-    @pytest.mark.unit
-    def test_size_of_leaf_is_zero(self):
-        assert var("x").size() == 0
 
 
 class TestEquationParserErrors:

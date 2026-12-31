@@ -55,13 +55,6 @@ class TestMagma:
         table = Magma(size=2, operation=[[0, 1], [0, 0]]).cayley_table_str()
         assert table == "   0 1\n  -----\n0| 0 1\n1| 0 0\n"
 
-    def test_to_dict_operation(self, xor_magma):
-        d = xor_magma.to_dict_operation()
-        assert d["0,0"] == 0
-        assert d["0,1"] == 1
-        assert d["1,0"] == 1
-        assert d["1,1"] == 0
-
     def test_from_dict_operation_roundtrip(self, xor_magma):
         # from_dict_operation expects tuple keys (counterexample_db format)
         d = {

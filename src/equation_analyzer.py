@@ -68,12 +68,6 @@ class Equation:
     def variables(self) -> set[str]:
         return self.lhs.variables() | self.rhs.variables()
 
-    def max_depth(self) -> int:
-        return max(self.lhs.depth(), self.rhs.depth())
-
-    def total_ops(self) -> int:
-        return self.lhs.size() + self.rhs.size()
-
     def substitute(self, mapping: dict[str, Term]) -> Equation:
         return Equation(self.lhs.substitute(mapping), self.rhs.substitute(mapping))
 

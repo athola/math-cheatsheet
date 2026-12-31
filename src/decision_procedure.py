@@ -22,9 +22,6 @@ they run last so that they never override a proof.
 from __future__ import annotations
 
 import logging
-import os
-import time
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Final, Literal, get_args
@@ -41,10 +38,6 @@ from implication_oracle import ImplicationOracle
 from proof_cache import load_or_prove
 
 logger = logging.getLogger(__name__)
-
-# Below this many equations, starting worker processes costs more than it saves.
-_PARALLEL_FROM: Final = 200
-
 
 # The closed set of phase labels. P5b and P5c carry the analyzer phase in
 # parentheses, for example ``P5b-structural(Phase 6)``.
@@ -225,54 +218,3 @@ class DecisionProcedure:
     def predict_bool(self, h_id: int, t_id: int) -> bool:
         """Simple bool prediction for accuracy evaluation."""
         return self.predict(h_id, t_id).prediction
-
-    def evaluate(self) -> dict[str, object]:
-        """Evaluate against the oracle's full matrix, on all cores when it is large."""
-        if not self.oracle:
-            raise ValueError("Need oracle for evaluation")
-
-        ids = self.equations.ids()
-        if len(ids) < _PARALLEL_FROM:
-            return self.oracle.accuracy_of(self.predict_bool)
-
-        self._provable  # Computed once here instead of once in every worker.
-        with ProcessPoolExecutor(
-            max_workers=os.cpu_count(), initializer=_worker_init, initargs=(self,)
-        ) as pool:
-            rows = dict(zip(ids, pool.map(_worker_row, ids, chunksize=8)))
-        return self.oracle.accuracy_of(lambda h_id, t_id: rows[h_id][self._position[t_id]])
-
-
-def _worker_init(procedure: DecisionProcedure) -> None:
-    global _worker_procedure
-    _worker_procedure = procedure
-
-
-_worker_procedure: DecisionProcedure
-
-
-def _worker_row(h_id: int) -> list[bool]:
-    return [
-        _worker_procedure.predict_bool(h_id, t_id) for t_id in _worker_procedure.equations.ids()
-    ]
-
-
-if __name__ == "__main__":
-    print("Loading data...")
-    eqs = ETPEquations("research/data/etp/equations.txt")
-    oracle = ImplicationOracle("research/data/etp/implications.csv")
-    proc = DecisionProcedure(eqs, oracle)
-
-    print(f"Equations: {len(eqs)}")
-    print(f"Collapse equations: {len(proc.collapse_ids)}")
-
-    print("\nEvaluating full 22M matrix...")
-    t0 = time.time()
-    result = proc.evaluate()
-    elapsed = time.time() - t0
-
-    print(f"Time: {elapsed:.1f}s")
-    print(f"Accuracy: {result['accuracy']:.4f}")
-    print(f"  TP={result['tp']:,}  FP={result['fp']:,}")
-    print(f"  TN={result['tn']:,}  FN={result['fn']:,}")
-    print(f"  Precision={result['precision']:.4f}  Recall={result['recall']:.4f}")

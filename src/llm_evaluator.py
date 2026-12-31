@@ -310,7 +310,6 @@ def evaluate_with_llm(
     problems: list[dict],
     cheatsheet: str,
     model: str = DEFAULT_MODEL,
-    max_problems: int | None = None,
     cache: EvalCache | None = None,
     client: Any | None = None,
     backend: str = DEFAULT_BACKEND,
@@ -321,7 +320,6 @@ def evaluate_with_llm(
         problems: List of problem dicts with equation_1, equation_2, answer.
         cheatsheet: The cheatsheet text to include in prompts.
         model: Anthropic model identifier.
-        max_problems: Limit number of problems evaluated.
         cache: Optional EvalCache instance. Pass None to skip caching.
         client: Optional pre-configured Anthropic client (for testing).
         backend: "account" for the signed-in Claude account, "api" for the
@@ -331,9 +329,6 @@ def evaluate_with_llm(
         raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
     if client is None:
         client = _make_client(backend)
-
-    if max_problems:
-        problems = problems[:max_problems]
 
     counts: dict[str, int] = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
     api_errors = 0
@@ -521,7 +516,7 @@ def main() -> None:
     print(f"\nEvaluating with {args.model} (backend: {args.backend})...")
     try:
         result = evaluate_with_llm(
-            problems, cheatsheet, args.model, args.sample, cache=cache, backend=args.backend
+            problems, cheatsheet, args.model, cache=cache, backend=args.backend
         )
     except OSError as exc:
         # Library raises; CLI translates to a process exit.

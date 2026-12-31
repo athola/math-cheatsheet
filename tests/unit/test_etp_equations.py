@@ -6,7 +6,7 @@ from collections import Counter
 
 import pytest
 
-from etp_equations import Equation, ETPDataset, ETPEquations, op, parse_equation, var
+from etp_equations import ETPDataset, ETPEquations, op, parse_equation, var
 
 # ---------------------------------------------------------------------------
 # Loading and lookup
@@ -44,7 +44,7 @@ class TestTermParsing:
         eq = parse_equation(43, "x ◇ y = y ◇ x")
         assert eq.var_count == 2
         assert eq.max_depth == 1
-        assert eq.total_ops == 2
+        assert (eq.lhs, eq.rhs) == (op(var("x"), var("y")), op(var("y"), var("x")))
         assert not eq.is_tautology
 
     @pytest.mark.unit
@@ -53,7 +53,8 @@ class TestTermParsing:
         eq = parse_equation(4512, "x ◇ (y ◇ z) = (x ◇ y) ◇ z")
         assert eq.var_count == 3
         assert eq.max_depth == 2
-        assert eq.total_ops == 4
+        x, y, z = var("x"), var("y"), var("z")
+        assert (eq.lhs, eq.rhs) == (op(x, op(y, z)), op(op(x, y), z))
 
     @pytest.mark.unit
     def test_parse_diamond_operator(self):
@@ -244,9 +245,7 @@ class TestEquationIsImmutable:
 class TestETPDatasetUnifiedQueries:
     """Coverage: ETPDataset class wraps ETPEquations + ImplicationOracle.
 
-    The class was untouched by the issue cleanup but is in the same
-    module; its methods (``implies``, ``classify``, ``equation_info``,
-    ``summary``) cover lines that compose oracle and structural data.
+    ``summary`` composes oracle and structural data.
     """
 
     @pytest.fixture
@@ -273,21 +272,13 @@ class TestETPDatasetUnifiedQueries:
     @pytest.mark.unit
     def test_implies_delegates_to_oracle(self, dataset):
         # E1 (tautology) implies only itself in the synthetic matrix.
-        assert dataset.implies(1, 1) is True
-        assert dataset.implies(1, 3) is False
+        assert dataset.oracle.query(1, 1) is True
+        assert dataset.oracle.query(1, 3) is False
 
     @pytest.mark.unit
     def test_classify_returns_oracle_class(self, dataset):
         # E2 (collapse) implies all 5 → "collapse" classification.
-        assert dataset.classify(2) == "collapse"
-
-    @pytest.mark.unit
-    def test_equation_info_combines_structural_and_oracle(self, dataset):
-        info = dataset.equation_info(3)
-        # Combined record must contain both structural (var_count, depth)
-        # and oracle (oracle_class, implies_count) keys.
-        assert {"var_count", "max_depth", "structural_class", "oracle_class"} <= info.keys()
-        assert info["var_count"] == 2  # x, y
+        assert dataset.oracle.classify(2) == "collapse"
 
     @pytest.mark.unit
     def test_summary_returns_dataset_level_stats(self, dataset):
@@ -447,7 +438,6 @@ class TestEdgeCases:
         assert eq.is_tautology is True
         assert eq.var_count == 1
         assert eq.max_depth == 0
-        assert eq.total_ops == 0
         assert eq.lhs_is_var is True
         assert eq.rhs_is_var is True
 
@@ -513,22 +503,15 @@ class TestETPDataset:
     def test_implies(self, dataset):
         """Query whether one equation implies another."""
         # E2 (collapse) implies everything
-        assert dataset.implies(2, 43) is True
+        assert dataset.oracle.query(2, 43) is True
         # E1 (tautology) implies only itself
-        assert dataset.implies(1, 43) is False
+        assert dataset.oracle.query(1, 43) is False
 
     @pytest.mark.unit
     def test_classify_oracle(self, dataset):
         """Oracle-based classification works through dataset."""
-        assert dataset.classify(1) == "tautology"
-        assert dataset.classify(2) == "collapse"
-
-    @pytest.mark.unit
-    def test_get_equation(self, dataset):
-        """Can retrieve equation objects."""
-        eq = dataset.get_equation(43)
-        assert isinstance(eq, Equation)
-        assert eq.var_count == 2
+        assert dataset.oracle.classify(1) == "tautology"
+        assert dataset.oracle.classify(2) == "collapse"
 
     @pytest.mark.unit
     def test_summary(self, dataset):
@@ -539,17 +522,6 @@ class TestETPDataset:
         assert "classification_counts" in s
         assert "collapse" in s["classification_counts"]
         assert "tautology" in s["classification_counts"]
-
-    @pytest.mark.unit
-    def test_equation_info(self, dataset):
-        """equation_info() returns combined structural + oracle info."""
-        info = dataset.equation_info(43)
-        assert info["id"] == 43
-        assert info["var_count"] == 2
-        assert "structural_class" in info
-        assert "oracle_class" in info
-        assert "implies_count" in info
-        assert "implied_by_count" in info
 
 
 # ---------------------------------------------------------------------------
