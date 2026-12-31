@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from metrics_utils import compute_accuracy_metrics, update_confusion
+from metrics_utils import update_confusion
 
 
 class TestUpdateConfusion:
@@ -97,83 +97,3 @@ class TestUpdateConfusion:
         update_confusion(counts, predicted=True, actual=True)
         changed = [k for k in counts if counts[k] != before[k]]
         assert changed == ["tp"]
-
-
-class TestComputeAccuracyMetrics:
-    """Feature: compute_accuracy_metrics derives standard ML metrics."""
-
-    @pytest.mark.unit
-    def test_perfect_classifier(self):
-        """
-        Scenario: All predictions correct → accuracy=1.0, precision=1.0, recall=1.0
-        Given tp=50, fp=0, tn=50, fn=0
-        When compute_accuracy_metrics is called
-        Then accuracy=1.0, precision=1.0, recall=1.0, f1=1.0
-        """
-        m = compute_accuracy_metrics(tp=50, fp=0, tn=50, fn=0)
-        assert m["accuracy"] == 1.0
-        assert m["precision"] == 1.0
-        assert m["recall"] == 1.0
-        assert m["f1"] == 1.0
-
-    @pytest.mark.unit
-    def test_zero_precision_when_no_positives_predicted(self):
-        """
-        Scenario: No positive predictions → precision is 0.0
-        Given tp=0, fp=0 (no positive predictions)
-        When compute_accuracy_metrics is called
-        Then precision == 0.0 (no ZeroDivisionError)
-        """
-        m = compute_accuracy_metrics(tp=0, fp=0, tn=10, fn=5)
-        assert m["precision"] == 0.0
-
-    @pytest.mark.unit
-    def test_zero_recall_when_no_true_positives(self):
-        """
-        Scenario: No true positives found → recall is 0.0
-        Given tp=0, fn>0
-        When compute_accuracy_metrics is called
-        Then recall == 0.0 (no ZeroDivisionError)
-        """
-        m = compute_accuracy_metrics(tp=0, fp=3, tn=10, fn=5)
-        assert m["recall"] == 0.0
-
-    @pytest.mark.unit
-    def test_known_values(self):
-        """
-        Scenario: Known tp/fp/tn/fn → expected metrics
-        Given tp=80, fp=10, tn=90, fn=20 (total=200)
-        When compute_accuracy_metrics is called
-        Then accuracy=0.85, precision=0.888..., recall=0.8
-        """
-        m = compute_accuracy_metrics(tp=80, fp=10, tn=90, fn=20)
-        assert abs(m["accuracy"] - 0.85) < 1e-9
-        assert abs(m["precision"] - 80 / 90) < 1e-9
-        assert abs(m["recall"] - 80 / 100) < 1e-9
-
-    @pytest.mark.unit
-    def test_f1_harmonic_mean(self):
-        """
-        Scenario: F1 is the harmonic mean of precision and recall
-        Given tp=60, fp=20, tn=80, fn=40
-        When compute_accuracy_metrics is called
-        Then f1 == 2*tp / (2*tp + fp + fn)
-        """
-        tp, fp, tn, fn = 60, 20, 80, 40
-        m = compute_accuracy_metrics(tp=tp, fp=fp, tn=tn, fn=fn)
-        expected_f1 = 2 * tp / (2 * tp + fp + fn)
-        assert abs(m["f1"] - expected_f1) < 1e-9
-
-    @pytest.mark.unit
-    def test_all_zeros_returns_zero_metrics(self):
-        """
-        Scenario: All counts zero → all metrics are 0.0 (no ZeroDivisionError)
-        Given tp=0, fp=0, tn=0, fn=0
-        When compute_accuracy_metrics is called
-        Then all metrics are 0.0
-        """
-        m = compute_accuracy_metrics(tp=0, fp=0, tn=0, fn=0)
-        assert m["accuracy"] == 0.0
-        assert m["precision"] == 0.0
-        assert m["recall"] == 0.0
-        assert m["f1"] == 0.0

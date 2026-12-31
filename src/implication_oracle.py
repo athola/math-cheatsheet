@@ -18,13 +18,13 @@ Encoding
 
 Validation
 ----------
-At construction time the oracle enforces four integrity checks and raises
-``ValueError`` (or ``FileNotFoundError``) with remediation hints if any fail:
+At construction time the oracle enforces these integrity checks and raises
+``ValueError`` (or ``FileNotFoundError``) if any fail:
 
-1. The file must exist (hint: ``make download-etp``).
+1. The file must exist (hint: ``make download-etp``) and must not be empty.
 2. Every row must have the same number of columns (no ragged rows).
 3. The matrix must be square.
-4. All entries must be in the encoding set above.
+4. All entries must be integers in the encoding set above.
 
 Usage
 -----
@@ -38,10 +38,29 @@ from __future__ import annotations
 import csv
 import functools
 import hashlib
-from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
+from typing import Final
 
 import numpy as np
+
+_PROVEN_TRUE: Final = 3
+_CONJECTURED_TRUE: Final = 4
+_PROVEN_FALSE: Final = -3
+_CONJECTURED_FALSE: Final = -4
+
+# Single source of truth for what each matrix code means. The validator,
+# decode_truth() and the TRUE counts all derive from it.
+_ENCODING: Final[Mapping[int, bool]] = MappingProxyType(
+    {
+        _PROVEN_TRUE: True,
+        _CONJECTURED_TRUE: True,
+        _PROVEN_FALSE: False,
+        _CONJECTURED_FALSE: False,
+    }
+)
+_TRUE_CODES: Final = tuple(code for code, truth in _ENCODING.items() if truth)
 
 
 class ImplicationOracle:
@@ -56,7 +75,7 @@ class ImplicationOracle:
             Path to the matrix CSV.
         expected_sha256:
             Optional SHA-256 hex digest. When provided, the file's digest
-            must match or ``ValueError`` is raised (regression #22). When
+            must match or ``ValueError`` is raised. When
             ``csv_path.with_suffix(csv_path.suffix + ".sha256")`` exists,
             its contents are used as the expected digest automatically.
         """
@@ -75,11 +94,16 @@ class ImplicationOracle:
         if not sidecar.exists():
             return None
         raw = sidecar.read_text(encoding="utf-8").strip()
+        if not raw:
+            raise ValueError(
+                f"Checksum file {sidecar} is empty. Delete it, or run"
+                " `make download-etp` to write a new one."
+            )
         # Common sha256sum format: "<hex>  <filename>". Take just the hex.
-        return raw.split()[0] if raw else None
+        return raw.split()[0]
 
     def _verify_digest(self) -> None:
-        """Raise if the file digest does not match the expected one."""
+        """Raise if a digest is expected and the file does not match it."""
         if self._expected_sha256 is None:
             return
         hasher = hashlib.sha256()
@@ -94,7 +118,7 @@ class ImplicationOracle:
                 " Run `make download-etp` to refetch a clean copy."
             )
 
-    _VALID_VALUES: tuple[int, ...] = (-4, -3, 3, 4)
+    _VALID_VALUES: Final[tuple[int, ...]] = tuple(sorted(_ENCODING))
 
     def _load(self):
         """Load the CSV into a numpy array for fast queries.
@@ -107,15 +131,19 @@ class ImplicationOracle:
                 " Run `make download-etp` to fetch it from the ETP repository."
             )
 
-        if self._expected_sha256 is not None:
-            self._verify_digest()
+        self._verify_digest()
 
         rows: list[list[int]] = []
         row_len: int | None = None
         with open(self.csv_path, encoding="utf-8") as f:
             reader = csv.reader(f)
             for line_no, row in enumerate(reader, start=1):
-                parsed = [int(x) for x in row]
+                try:
+                    parsed = [int(x) for x in row]
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Non-integer entry in {self.csv_path}, row {line_no}: {exc}"
+                    ) from exc
                 if row_len is None:
                     row_len = len(parsed)
                 elif len(parsed) != row_len:
@@ -123,7 +151,21 @@ class ImplicationOracle:
                         f"Ragged matrix in {self.csv_path}: row {line_no} has"
                         f" {len(parsed)} columns, expected {row_len}."
                     )
+                invalid = set(parsed) - _ENCODING.keys()
+                if invalid:
+                    col = next(i for i, value in enumerate(parsed) if value in invalid)
+                    raise ValueError(
+                        f"Implication matrix {self.csv_path} has an invalid encoding:"
+                        f" value {parsed[col]} at row {line_no}, column {col + 1};"
+                        f" expected one of {self._VALID_VALUES}."
+                    )
                 rows.append(parsed)
+
+        if not rows:
+            raise ValueError(
+                f"Implication matrix {self.csv_path} is empty."
+                " Run `make download-etp` to refetch it."
+            )
 
         self._matrix = np.array(rows, dtype=np.int8)
         n_rows, n_cols = self._matrix.shape
@@ -131,19 +173,8 @@ class ImplicationOracle:
             raise ValueError(
                 f"Implication matrix must be square; got shape {n_rows}x{n_cols}"
                 f" from {self.csv_path}. A truncated or mismatched file is the"
-                " most likely cause — try `make download-etp` to refetch."
+                " most likely cause; try `make download-etp` to refetch."
             )
-        invalid_mask = ~np.isin(self._matrix, self._VALID_VALUES)
-        if invalid_mask.any():
-            bad_count = int(invalid_mask.sum())
-            sample_idx = tuple(int(v) for v in np.argwhere(invalid_mask)[0])
-            sample_val = int(self._matrix[sample_idx])
-            raise ValueError(
-                f"Implication matrix has {bad_count} entr{'y' if bad_count == 1 else 'ies'}"
-                f" with invalid encoding (first: value {sample_val} at {sample_idx});"
-                f" expected one of {self._VALID_VALUES}."
-            )
-
         # Matrix is 4694x4694. Row i = Col i = Equation (i+1).
         # Verified: diagonal is all TRUE (self-implication),
         # row 0 implies only 1 (tautology x=x), row 1 implies all (collapse x=y).
@@ -153,30 +184,23 @@ class ImplicationOracle:
         self._eq_to_col = {eq_id: j for j, eq_id in enumerate(self._col_eq_ids)}
 
     @functools.cached_property
-    def _equiv_data(self) -> tuple[dict[int, int], dict[int, set[int]]]:
-        """Build equivalence class maps lazily (O(n²) row hashing, deferred until first use)."""
-        eq_to_equiv: dict[int, int] = {}
-        equiv_classes: dict[int, set[int]] = {}
-        row_hash_to_class: dict[bytes, int] = {}
-        class_id = 0
-        for i, eq_id in enumerate(self._eq_ids):
-            row_bytes = self._matrix[i].tobytes()
-            if row_bytes not in row_hash_to_class:
-                row_hash_to_class[row_bytes] = class_id
-                class_id += 1
-            cid = row_hash_to_class[row_bytes]
-            eq_to_equiv[eq_id] = cid
-            equiv_classes.setdefault(cid, set()).add(eq_id)
-        return eq_to_equiv, equiv_classes
+    def _eq_to_class(self) -> dict[int, int]:
+        """Map each equation to its equivalence class, built on first use.
+
+        Two equations are equivalent when their rows agree on what is TRUE.
+        Whether an entry is proven or conjectured does not matter: comparing
+        raw codes would split one class into several.
+        """
+        truth = np.isin(self._matrix, _TRUE_CODES)
+        class_of_row: dict[bytes, int] = {}
+        return {
+            eq_id: class_of_row.setdefault(row.tobytes(), len(class_of_row))
+            for eq_id, row in zip(self._eq_ids, truth)
+        }
 
     def equivalence_class(self, eq_id: int) -> int | None:
         """Return the equivalence class ID for an equation, or None if out of range."""
-        return self._equiv_data[0].get(eq_id)
-
-    @property
-    def equivalence_classes(self) -> dict[int, set[int]]:
-        """Return all equivalence classes: class_id -> set of equation IDs."""
-        return self._equiv_data[1]
+        return self._eq_to_class.get(eq_id)
 
     @property
     def num_equations(self) -> int:
@@ -206,39 +230,14 @@ class ImplicationOracle:
 
         Returns ``True`` for proven or conjectured TRUE (3, 4),
         ``False`` for proven or conjectured FALSE (-3, -4),
-        and ``None`` for any other value (no prior art). Centralising this
-        decoding removes the duplicated ``if val in (3, 4) ...`` ladder that
-        lived in five call sites (regression #43/I1).
+        and ``None`` for any other value.
         """
-        if val in (3, 4):
-            return True
-        if val in (-3, -4):
-            return False
-        return None
-
-    def query_raw(self, hypothesis_id: int, target_id: int) -> int:
-        """Return raw matrix value (3, -3, 4, -4).
-
-        Raises ``KeyError`` when either id is out of range. Previously this
-        returned ``0`` silently (which is not a valid encoding), masking bugs
-        in the caller (regression #31).
-        """
-        row = self._eq_to_row.get(hypothesis_id)
-        col = self._eq_to_col.get(target_id)
-        if row is None or col is None:
-            raise KeyError(
-                f"Equation id out of range in query_raw: hypothesis_id={hypothesis_id},"
-                f" target_id={target_id}; valid range is"
-                f" [{min(self._eq_ids)}, {max(self._eq_ids)}]."
-            )
-        return int(self._matrix[row, col])
+        return _ENCODING.get(val)  # type: ignore[arg-type]  # NumPy integers hash like ints
 
     def row_true_count(self, eq_id: int) -> int:
         """How many equations does eq_id imply?
 
-        Raises ``KeyError`` when ``eq_id`` is not in the matrix (consistent
-        with ``query_raw``, regression #31). Callers that need a default of
-        zero can wrap in ``try/except KeyError``.
+        Raises ``KeyError`` when ``eq_id`` is not in the matrix.
         """
         row = self._eq_to_row.get(eq_id)
         if row is None:
@@ -246,21 +245,7 @@ class ImplicationOracle:
                 f"row_true_count: equation {eq_id} not in range"
                 f" [{min(self._eq_ids)}, {max(self._eq_ids)}]."
             )
-        return int(np.count_nonzero((self._matrix[row] == 3) | (self._matrix[row] == 4)))
-
-    def col_true_count(self, eq_id: int) -> int:
-        """How many equations imply eq_id?
-
-        Raises ``KeyError`` when ``eq_id`` is not in the matrix (consistent
-        with ``query_raw``, regression #31).
-        """
-        col = self._eq_to_col.get(eq_id)
-        if col is None:
-            raise KeyError(
-                f"col_true_count: equation {eq_id} not in range"
-                f" [{min(self._col_eq_ids)}, {max(self._col_eq_ids)}]."
-            )
-        return int(np.count_nonzero((self._matrix[:, col] == 3) | (self._matrix[:, col] == 4)))
+        return int(np.isin(self._matrix[row], _TRUE_CODES).sum())
 
     def is_collapse(self, eq_id: int) -> bool:
         """Does this equation imply ALL others (force |M|=1)?"""
@@ -279,84 +264,3 @@ class ImplicationOracle:
         if n <= 1000:
             return "mid"
         return "strong"
-
-    def accuracy_of(self, predict_fn) -> dict[str, object]:
-        """Evaluate a prediction function against the full matrix.
-
-        predict_fn(hypothesis_id, target_id) -> bool
-
-        Returns accuracy metrics.
-        """
-        tp = fp = tn = fn = 0
-
-        for i, h_id in enumerate(self._eq_ids):
-            for j, t_id in enumerate(self._col_eq_ids):
-                actual = self.decode_truth(int(self._matrix[i, j]))
-                if actual is None:
-                    continue
-
-                predicted = predict_fn(h_id, t_id)
-
-                if predicted and actual:
-                    tp += 1
-                elif predicted and not actual:
-                    fp += 1
-                elif not predicted and actual:
-                    fn += 1
-                else:
-                    tn += 1
-
-        # Matrix is now 4694x4694 with all equations including eq 1,
-        # so the loop above covers everything.
-
-        total = tp + fp + tn + fn
-        accuracy = (tp + tn) / total if total > 0 else 0.0
-
-        return {
-            "accuracy": accuracy,
-            "tp": tp,
-            "fp": fp,
-            "tn": tn,
-            "fn": fn,
-            "precision": tp / (tp + fp) if (tp + fp) > 0 else 0.0,
-            "recall": tp / (tp + fn) if (tp + fn) > 0 else 0.0,
-            "total": total,
-        }
-
-    def stats(self) -> dict:
-        """Return summary statistics about the matrix."""
-        m = self._matrix
-        return {
-            "shape": m.shape,
-            "proven_true": int(np.sum(m == 3)),
-            "proven_false": int(np.sum(m == -3)),
-            "conj_true": int(np.sum(m == 4)),
-            "conj_false": int(np.sum(m == -4)),
-            "equation_ids": (min(self._col_eq_ids), max(self._col_eq_ids)),
-        }
-
-
-if __name__ == "__main__":
-    oracle = ImplicationOracle("research/data/etp/implications.csv")
-    stats = oracle.stats()
-    print("=== Implication Oracle ===")
-    print(f"Shape: {stats['shape']}")
-    print(f"Proven TRUE:  {stats['proven_true']:,}")
-    print(f"Proven FALSE: {stats['proven_false']:,}")
-    print(f"Conj TRUE:    {stats['conj_true']:,}")
-    print(f"Conj FALSE:   {stats['conj_false']:,}")
-    print(f"Equation range: {stats['equation_ids']}")
-
-    # Test some known implications
-    print("\n=== Spot checks ===")
-    for h, t in [(2, 43), (43, 2), (2, 2), (1, 1), (1, 43)]:
-        result = oracle.query(h, t)
-        print(f"  E{h} => E{t}: {result}")
-
-    # Classification distribution
-    classes: Counter[str] = Counter()
-    for eq_id in oracle._col_eq_ids:
-        classes[oracle.classify(eq_id)] += 1
-    print("\n=== Classification ===")
-    for cls, count in classes.most_common():
-        print(f"  {cls}: {count}")

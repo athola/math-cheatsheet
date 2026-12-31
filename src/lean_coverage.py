@@ -1,12 +1,13 @@
-"""Lean 4 proof coverage scanner and dashboard (issue #25).
+"""Lean 4 proof coverage scanner and dashboard.
 
 Walks a directory of ``.lean`` files, extracts each top-level
-declaration (``theorem``, ``lemma``, ``def``, ``example``), notes whether
-the body still contains ``sorry`` or ``admit`` placeholders, and reports
-how much of the corpus has a finished proof.
+declaration (``theorem``, ``lemma``, ``def``, ``example``, ``instance``,
+``structure``, ``axiom``), notes whether the body still contains ``sorry``
+or ``admit`` placeholders, and reports how much of the corpus has a
+finished proof. An ``axiom`` is assumed, not proved, so it is always
+reported as unfinished.
 
-This is a lightweight dashboard — the goal is visibility, not formal
-verification. "Finished" means the text of the declaration contains no
+"Finished" means the text of the declaration contains no
 placeholder; the scanner does not invoke ``lean`` itself, so the caller
 should understand that a declaration counted as finished may still fail
 to compile. Checking compilation is a job for the Lean toolchain and
@@ -24,20 +25,24 @@ machine consumption, callers can import ``scan_lean_declarations`` /
 from __future__ import annotations
 
 import argparse
+import logging
 import re
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 _DECLARATION_RE = re.compile(
     r"""
     ^                    # start of line
-    (?:@\[[^\]]*\]\s*)*  # optional @[attr] prefix(es) — e.g. @[simp]
+    (?:@\[[^\]]*\]\s*)*  # optional @[attr] prefix(es), e.g. @[simp]
     (?:                  # optional visibility / modifier prefix
         (?:private|protected|noncomputable)
         \s+
     )?
-    (?P<kind>theorem|lemma|def|example|instance|structure)
+    (?P<kind>theorem|lemma|def|example|instance|structure|axiom)
     \b                   # keyword boundary
     \s*
     (?P<name>[^\s:({\[]+)?  # name (optional for `example`/`instance`)
@@ -47,13 +52,15 @@ _DECLARATION_RE = re.compile(
 
 _PLACEHOLDER_RE = re.compile(r"\b(?:sorry|admit)\b")
 
-# NEW-C3: strip Lean comments and string literals before scanning for
+# Strip Lean comments and string literals before scanning for
 # placeholder keywords. Matches ``-- to end of line``, ``/- ... -/`` block
-# comments (single-level — sufficient for typical project Lean), and
-# double-quoted string literals.
+# comments (single-level, enough for this project), and
+# double-quoted string literals. The ``'"'`` character literal comes first so
+# that its quote does not open a string and hide the declarations after it.
 _COMMENT_OR_STRING_RE = re.compile(
     r"""
-      --[^\n]*           # line comment to end of line
+      '\\?"'              # double-quote character literal
+    | --[^\n]*           # line comment to end of line
     | /-.*?-/            # block comment, lazy match (single level)
     | "(?:\\.|[^"\\])*"  # string literal with escapes
     """,
@@ -62,13 +69,13 @@ _COMMENT_OR_STRING_RE = re.compile(
 
 
 def _strip_comments_and_strings(text: str) -> str:
-    """Replace comments and string literals with whitespace of equal length.
+    """Replace comments and string literals with whitespace, keeping newlines.
 
     Preserves line numbers and column positions so that downstream regexes
     (declaration matching, placeholder scan) operate on the same text
     layout as the source.
     """
-    return _COMMENT_OR_STRING_RE.sub(lambda m: " " * len(m.group(0)), text)
+    return _COMMENT_OR_STRING_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
 
 
 @dataclass(frozen=True)
@@ -102,9 +109,8 @@ def scan_lean_declarations(
 ) -> list[LeanDeclaration]:
     """Recursively scan ``root`` for ``.lean`` files and extract declarations.
 
-    The regex-based scanner is intentionally simple: it catches the four
-    kinds that appear in the existing ``lean/EquationalTheories`` tree
-    (``theorem``, ``lemma``, ``def``, ``example``) and assigns each to
+    The regex-based scanner is intentionally simple: it catches the
+    declaration keywords in ``_DECLARATION_RE`` and assigns each to
     the text that runs until the next top-level keyword or end of file.
     That's enough to count placeholders without depending on the Lean
     parser, which would need a full Lean toolchain to run.
@@ -113,12 +119,27 @@ def scan_lean_declarations(
     ``lake-packages``, ``build``) so the dashboard reflects
     project-local proofs instead of Mathlib's 100K+ theorems. Pass an
     explicit ``exclude_dirs`` (possibly empty) to override.
+
+    Files that cannot be read (non-UTF-8 encoding, permission denied,
+    transient I/O failure) are logged at WARNING level and skipped instead
+    of aborting the whole scan. For a coverage
+    dashboard, surfacing partial results with a warning is more useful
+    than crashing on one bad file.
     """
     results: list[LeanDeclaration] = []
     for lean_file in sorted(root.rglob("*.lean")):
-        if any(part in exclude_dirs for part in lean_file.parts):
+        if any(part in exclude_dirs for part in lean_file.relative_to(root).parts):
             continue
-        text = lean_file.read_text(encoding="utf-8")
+        try:
+            text = lean_file.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError) as exc:
+            logger.warning(
+                "lean_coverage: skipping unreadable file %s (%s: %s)",
+                lean_file,
+                type(exc).__name__,
+                exc,
+            )
+            continue
         results.extend(_extract_declarations(lean_file, text))
     return results
 
@@ -126,24 +147,20 @@ def scan_lean_declarations(
 def _extract_declarations(path: Path, text: str) -> list[LeanDeclaration]:
     """Pull declarations out of one file's text.
 
-    Comments and string literals are blanked out before the placeholder
-    scan so ``-- TODO: remove sorry`` does not mark a finished proof
-    unfinished (NEW-C3). Declaration matching uses the original text so
-    column positions in error messages stay accurate.
+    Comments and string literals are blanked out first, so a commented-out
+    theorem is not counted and ``-- TODO: remove sorry`` does not mark a
+    finished proof unfinished.
     """
-    matches = list(_DECLARATION_RE.finditer(text))
     stripped = _strip_comments_and_strings(text)
+    matches = list(_DECLARATION_RE.finditer(stripped))
     results: list[LeanDeclaration] = []
     for i, match in enumerate(matches):
         start = match.start()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(stripped)
         body = stripped[start:end]
-        unfinished = bool(_PLACEHOLDER_RE.search(body))
         kind = match.group("kind")
+        unfinished = kind == "axiom" or bool(_PLACEHOLDER_RE.search(body))
         name = match.group("name") or "<anonymous>"
-        # Strip a trailing colon or brace that the regex may capture with the
-        # name (e.g. ``theorem foo:`` in one-liners).
-        name = name.rstrip(":{")
         results.append(LeanDeclaration(path=path, kind=kind, name=name, unfinished=unfinished))
     return results
 
@@ -151,16 +168,14 @@ def _extract_declarations(path: Path, text: str) -> list[LeanDeclaration]:
 def compute_coverage(declarations: list[LeanDeclaration]) -> CoverageSummary:
     """Summarise the inventory into a CoverageSummary.
 
-    When there are zero declarations we report 0% rather than raising —
+    When there are zero declarations we report 0% rather than raising:
     an empty project should not crash the dashboard.
     """
     total = len(declarations)
     finished = sum(1 for d in declarations if not d.unfinished)
     unfinished = total - finished
     percentage = (finished / total * 100.0) if total else 0.0
-    by_kind: dict[str, int] = {}
-    for d in declarations:
-        by_kind[d.kind] = by_kind.get(d.kind, 0) + 1
+    by_kind: dict[str, int] = dict(Counter(d.kind for d in declarations))
     return CoverageSummary(
         total=total,
         finished=finished,
@@ -176,7 +191,7 @@ def _format_report(summary: CoverageSummary, declarations: list[LeanDeclaration]
         "Lean 4 Proof Coverage",
         "=" * 40,
         f"Total declarations: {summary.total}",
-        f"Finished (no sorry/admit): {summary.finished}",
+        f"Finished (no sorry/admit/axiom): {summary.finished}",
         f"Unfinished: {summary.unfinished}",
         f"Coverage: {summary.percentage:.1f}%",
         "",

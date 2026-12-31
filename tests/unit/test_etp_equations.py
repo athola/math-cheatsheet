@@ -1,16 +1,15 @@
 """Tests for the ETP equation parser, classifier, and unified query interface."""
 
-import pathlib
+import csv
 import time
 from collections import Counter
 
 import pytest
 
-from etp_equations import Equation, ETPDataset, ETPEquations, op, parse_equation, var
-from implication_oracle import ImplicationOracle
+from etp_equations import ETPDataset, ETPEquations, op, parse_equation, var
 
 # ---------------------------------------------------------------------------
-# Existing tests (unchanged)
+# Loading and lookup
 # ---------------------------------------------------------------------------
 
 
@@ -45,7 +44,7 @@ class TestTermParsing:
         eq = parse_equation(43, "x ◇ y = y ◇ x")
         assert eq.var_count == 2
         assert eq.max_depth == 1
-        assert eq.total_ops == 2
+        assert (eq.lhs, eq.rhs) == (op(var("x"), var("y")), op(var("y"), var("x")))
         assert not eq.is_tautology
 
     @pytest.mark.unit
@@ -54,7 +53,8 @@ class TestTermParsing:
         eq = parse_equation(4512, "x ◇ (y ◇ z) = (x ◇ y) ◇ z")
         assert eq.var_count == 3
         assert eq.max_depth == 2
-        assert eq.total_ops == 4
+        x, y, z = var("x"), var("y"), var("z")
+        assert (eq.lhs, eq.rhs) == (op(x, op(y, z)), op(op(x, y), z))
 
     @pytest.mark.unit
     def test_parse_diamond_operator(self):
@@ -132,8 +132,166 @@ class TestETPEquations:
         assert len(new_vars) == 0
 
 
+class TestETPLoaderErrorAggregation:
+    """Feature: collect every parse failure (#61).
+
+    Previously the loader aborted on the first malformed line, so a user
+    with five typos saw one error and re-ran four times. The loader now
+    raises a single :class:`ExceptionGroup` containing every failure.
+    """
+
+    @pytest.mark.unit
+    def test_single_bad_line_still_raises_exception_group(self, tmp_path):
+        eq_path = tmp_path / "equations.txt"
+        eq_path.write_text("x = x\n@@@ bogus\n", encoding="utf-8")
+        with pytest.raises(ExceptionGroup) as excinfo:
+            ETPEquations(eq_path)
+        assert len(excinfo.value.exceptions) == 1
+
+    @pytest.mark.unit
+    def test_multiple_bad_lines_all_reported(self, tmp_path):
+        eq_path = tmp_path / "equations.txt"
+        # Line 1 ok, lines 2/3/4 broken, line 5 ok.
+        eq_path.write_text(
+            "x = x\n"
+            "(x * y\n"  # unbalanced
+            "* x = y\n"  # bare leading operator
+            "x = (y\n"  # unbalanced
+            "x ◇ y = y ◇ x\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ExceptionGroup) as excinfo:
+            ETPEquations(eq_path)
+        assert len(excinfo.value.exceptions) == 3
+        # Every reported error must mention the equation index that failed
+        # so a user can jump straight to it.
+        messages = [str(e) for e in excinfo.value.exceptions]
+        assert any("equation 2" in m for m in messages)
+        assert any("equation 3" in m for m in messages)
+        assert any("equation 4" in m for m in messages)
+
+    @pytest.mark.unit
+    def test_clean_file_loads_without_raising(self, tmp_path):
+        """Sanity check: a fully valid file does not trigger the error path."""
+        eq_path = tmp_path / "equations.txt"
+        eq_path.write_text("x = x\nx ◇ y = y ◇ x\n", encoding="utf-8")
+        loaded = ETPEquations(eq_path)
+        assert len(loaded) == 2
+
+    @pytest.mark.unit
+    def test_blank_lines_are_skipped(self, tmp_path):
+        """Blank lines are ignored but still count towards the equation number.
+
+        The equations on lines 2 and 4 get the ids 2 and 4.
+        """
+        eq_path = tmp_path / "equations.txt"
+        eq_path.write_text("\nx = x\n\nx ◇ y = y ◇ x\n\n", encoding="utf-8")
+        loaded = ETPEquations(eq_path)
+        assert list(loaded.ids()) == [2, 4]
+
+
+class TestCollapseWithTheVariableOnTheRight:
+    @pytest.mark.unit
+    def test_collapse_structural_detects_op_equals_var_form(self, tmp_path):
+        eq_path = tmp_path / "equations.txt"
+        eq_path.write_text("y ◇ z = x\n", encoding="utf-8")
+        loaded = ETPEquations(eq_path)
+        assert loaded.is_collapse_structural(1) is True
+
+
+class TestETPClassifyTrivialRhs:
+    """``trivial_rhs`` needs an equation where RHS is a bare variable but LHS
+    is not, so that trivial_lhs and tautology don't fire first.
+    """
+
+    @pytest.mark.unit
+    def test_classify_op_equals_var_is_trivial_rhs(self, tmp_path):
+        # "x ◇ y = x" has lhs=op, rhs=x (var). It is NOT collapse (x is
+        # in lhs vars), NOT tautology, lhs is not var → trivial_rhs.
+        eq_path = tmp_path / "equations.txt"
+        eq_path.write_text("x ◇ y = x\n", encoding="utf-8")
+        loaded = ETPEquations(eq_path)
+        assert loaded.classify_structural(1) == "trivial_rhs"
+
+
+class TestSubstitutionInstance:
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("h", "t", "expected"),
+        [
+            ("x = x ◇ x", "x ◇ y = y", False),
+            ("x = x ◇ x", "y = y ◇ y", True),
+            ("x ◇ y = y ◇ x", "x ◇ x = x ◇ x", True),
+            ("x ◇ y = x ◇ z", "y ◇ y = y ◇ x", True),
+            ("x ◇ y = x", "z = z ◇ (x ◇ y)", True),
+            ("x ◇ y = y ◇ x", "x ◇ y = z ◇ x", False),
+        ],
+    )
+    def test_is_substitution_instance(self, tmp_path, h: str, t: str, expected: bool):
+        eq_path = tmp_path / "equations.txt"
+        eq_path.write_text(f"{h}\n{t}\n", encoding="utf-8")
+        assert ETPEquations(eq_path).is_substitution_instance(1, 2) is expected
+
+
+class TestEquationIsImmutable:
+    @pytest.mark.unit
+    def test_fields_and_variables_cannot_change(self):
+        eq = parse_equation(1, "x ◇ y = y ◇ x")
+        assert isinstance(eq.variables, frozenset)
+        with pytest.raises(AttributeError):
+            eq.text = "x = x"
+
+
+class TestETPDatasetUnifiedQueries:
+    """Coverage: ETPDataset class wraps ETPEquations + ImplicationOracle.
+
+    ``summary`` composes oracle and structural data.
+    """
+
+    @pytest.fixture
+    def dataset(self, tmp_path):
+        eq_path = tmp_path / "equations.txt"
+        eq_path.write_text(
+            "x = x\nx = y\nx ◇ y = y ◇ x\nx ◇ y = x\nx ◇ y = z\n",
+            encoding="utf-8",
+        )
+        csv_path = tmp_path / "implications.csv"
+        matrix = [
+            [3, -3, -3, -3, -3],
+            [3, 3, 3, 3, 3],
+            [3, -3, 3, -3, -3],
+            [3, -3, -3, 3, -3],
+            [3, 3, -3, -3, 3],
+        ]
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            for row in matrix:
+                writer.writerow(row)
+        return ETPDataset(eq_path, csv_path)
+
+    @pytest.mark.unit
+    def test_implies_delegates_to_oracle(self, dataset):
+        # E1 (tautology) implies only itself in the synthetic matrix.
+        assert dataset.oracle.query(1, 1) is True
+        assert dataset.oracle.query(1, 3) is False
+
+    @pytest.mark.unit
+    def test_classify_returns_oracle_class(self, dataset):
+        # E2 (collapse) implies all 5 → "collapse" classification.
+        assert dataset.oracle.classify(2) == "collapse"
+
+    @pytest.mark.unit
+    def test_summary_returns_dataset_level_stats(self, dataset):
+        summary = dataset.summary()
+        assert summary["total_equations"] == 5
+        assert summary["matrix_shape"] == (5, 5)
+        # Both classification distributions must be present and tally to 5.
+        assert sum(summary["classification_counts"].values()) == 5
+        assert sum(summary["structural_counts"].values()) == 5
+
+
 # ---------------------------------------------------------------------------
-# New tests for classification
+# Classification
 # ---------------------------------------------------------------------------
 
 
@@ -169,6 +327,16 @@ class TestETPClassifyStructural:
         assert etp.classify_structural(7) == "collapse"
 
     @pytest.mark.unit
+    def test_a_side_with_its_own_variable_collapses(self, etp):
+        """E6 is x = y ◇ y: fix the right side and every x equals it."""
+        assert etp.classify_structural(6) == "collapse"
+
+    @pytest.mark.unit
+    def test_collapse_count_matches_the_analyzer(self, etp):
+        """816 laws have a variable alone on one side and absent from the other."""
+        assert sum(etp.is_collapse_structural(i) for i in etp.ids()) == 816
+
+    @pytest.mark.unit
     def test_trivial_lhs(self, etp):
         """E3 (x = x ◇ x) has LHS as single var, not tautology/collapse."""
         cls = etp.classify_structural(3)
@@ -196,8 +364,7 @@ class TestETPClassifyStructural:
             counts[etp.classify_structural(eq_id)] += 1
         # There should be exactly 1 tautology (E1)
         assert counts["tautology"] == 1
-        # There should be at least a few collapse equations
-        assert counts["collapse"] >= 2
+        assert counts["collapse"] == 816
         # trivial_lhs is common (many equations are x = ...)
         assert counts["trivial_lhs"] > 0
         # balanced should be substantial
@@ -205,7 +372,7 @@ class TestETPClassifyStructural:
 
 
 # ---------------------------------------------------------------------------
-# New tests for query timing
+# Query timing
 # ---------------------------------------------------------------------------
 
 
@@ -218,11 +385,9 @@ class TestQueryTiming:
     """
 
     @pytest.fixture(scope="class")
-    def oracle(self):
-        csv_path = pathlib.Path("research/data/etp/implications.csv")
-        if not csv_path.exists():
-            pytest.skip("implications.csv not available")
-        return ImplicationOracle(str(csv_path))
+    @classmethod
+    def oracle(cls, etp_dataset):
+        return etp_dataset.oracle
 
     @pytest.mark.unit
     def test_single_query_under_1ms(self, oracle):
@@ -253,7 +418,7 @@ class TestQueryTiming:
 
 
 # ---------------------------------------------------------------------------
-# New tests for edge cases
+# Edge cases
 # ---------------------------------------------------------------------------
 
 
@@ -273,7 +438,6 @@ class TestEdgeCases:
         assert eq.is_tautology is True
         assert eq.var_count == 1
         assert eq.max_depth == 0
-        assert eq.total_ops == 0
         assert eq.lhs_is_var is True
         assert eq.rhs_is_var is True
 
@@ -312,7 +476,7 @@ class TestEdgeCases:
 
 
 # ---------------------------------------------------------------------------
-# New tests for ETPDataset (unified query interface)
+# ETPDataset (unified query interface)
 # ---------------------------------------------------------------------------
 
 
@@ -325,14 +489,9 @@ class TestETPDataset:
     """
 
     @pytest.fixture(scope="class")
-    def dataset(self):
-        csv_path = pathlib.Path("research/data/etp/implications.csv")
-        if not csv_path.exists():
-            pytest.skip("implications.csv not available")
-        return ETPDataset(
-            equations_path="research/data/etp/equations.txt",
-            implications_path=str(csv_path),
-        )
+    @classmethod
+    def dataset(cls, etp_dataset):
+        return etp_dataset
 
     @pytest.mark.unit
     def test_has_equations_and_oracle(self, dataset):
@@ -344,22 +503,15 @@ class TestETPDataset:
     def test_implies(self, dataset):
         """Query whether one equation implies another."""
         # E2 (collapse) implies everything
-        assert dataset.implies(2, 43) is True
+        assert dataset.oracle.query(2, 43) is True
         # E1 (tautology) implies only itself
-        assert dataset.implies(1, 43) is False
+        assert dataset.oracle.query(1, 43) is False
 
     @pytest.mark.unit
     def test_classify_oracle(self, dataset):
         """Oracle-based classification works through dataset."""
-        assert dataset.classify(1) == "tautology"
-        assert dataset.classify(2) == "collapse"
-
-    @pytest.mark.unit
-    def test_get_equation(self, dataset):
-        """Can retrieve equation objects."""
-        eq = dataset.get_equation(43)
-        assert isinstance(eq, Equation)
-        assert eq.var_count == 2
+        assert dataset.oracle.classify(1) == "tautology"
+        assert dataset.oracle.classify(2) == "collapse"
 
     @pytest.mark.unit
     def test_summary(self, dataset):
@@ -370,17 +522,6 @@ class TestETPDataset:
         assert "classification_counts" in s
         assert "collapse" in s["classification_counts"]
         assert "tautology" in s["classification_counts"]
-
-    @pytest.mark.unit
-    def test_equation_info(self, dataset):
-        """equation_info() returns combined structural + oracle info."""
-        info = dataset.equation_info(43)
-        assert info["id"] == 43
-        assert info["var_count"] == 2
-        assert "structural_class" in info
-        assert "oracle_class" in info
-        assert "implies_count" in info
-        assert "implied_by_count" in info
 
 
 # ---------------------------------------------------------------------------
@@ -394,11 +535,9 @@ class TestOracleClassificationCompleteness:
     """
 
     @pytest.fixture(scope="class")
-    def oracle(self):
-        csv_path = pathlib.Path("research/data/etp/implications.csv")
-        if not csv_path.exists():
-            pytest.skip("implications.csv not available")
-        return ImplicationOracle(str(csv_path))
+    @classmethod
+    def oracle(cls, etp_dataset):
+        return etp_dataset.oracle
 
     @pytest.mark.unit
     def test_all_categories_present(self, oracle):
@@ -408,11 +547,3 @@ class TestOracleClassificationCompleteness:
             categories_seen.add(oracle.classify(eq_id))
         expected = {"collapse", "tautology", "weak", "mid", "strong"}
         assert categories_seen == expected, f"Missing: {expected - categories_seen}"
-
-    @pytest.mark.unit
-    def test_every_equation_classified(self, oracle):
-        """Every equation gets a valid classification."""
-        valid = {"collapse", "tautology", "weak", "mid", "strong"}
-        for eq_id in range(1, oracle.num_equations + 1):
-            cls = oracle.classify(eq_id)
-            assert cls in valid, f"E{eq_id} got unexpected class: {cls}"

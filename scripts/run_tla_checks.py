@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Run TLC model checker on all TLA+ modules and report results.
+"""Run TLC on Size2Check.tla, the one checkable module, and report the result.
 
 Usage:
     python scripts/run_tla_checks.py [--timeout SECONDS] [--verbose]
 
-Requires: Java 11+ and tla2tools.jar (run scripts/setup_tla_tools.sh first).
+Requires: Java 17+ and tla2tools.jar (run scripts/setup_tla_tools.sh first).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-TLCStatus = Literal["pass", "fail", "error", "skip", "unknown"]
+TLCStatus = Literal["pass", "fail", "error", "skip"]
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TLA_DIR = PROJECT_ROOT / "tla" / "MagmaSpecifications"
@@ -30,9 +30,8 @@ TOOLS_JAR = PROJECT_ROOT / "tla" / "tools" / "tla2tools.jar"
 class TLCResult:
     """One TLC run outcome.
 
-    Frozen so aggregated result lists are effectively read-only (#43/I4).
-    The ``warnings`` list remains mutable by Python semantics — the freeze
-    is on the record's identity, not the contents of its list fields.
+    Frozen so aggregated result lists are effectively read-only,
+    except that the ``warnings`` list itself can still be changed.
     """
 
     module: str
@@ -88,8 +87,10 @@ def run_tlc(
 
     if config:
         cfg_file = TLA_DIR / config
-        if cfg_file.exists():
-            cmd.extend(["-config", str(cfg_file)])
+        # Without its config TLC would not check the properties listed there.
+        if not cfg_file.exists():
+            return TLCResult(module=module, status="error", message=f"File not found: {cfg_file}")
+        cmd.extend(["-config", str(cfg_file)])
 
     cmd.append(str(tla_file))
 
@@ -138,8 +139,10 @@ def parse_tlc_output(module: str, output: str, returncode: int, elapsed: float) 
         ]
         message = "; ".join(error_lines[:3]) if error_lines else f"Exit code {returncode}"
     else:
-        status = "pass"
-        message = "Completed"
+        # Exit code 0 alone proves nothing: with no completion message we cannot
+        # tell whether TLC checked the model at all.
+        status = "error"
+        message = "TLC exited with code 0 but did not report a completed check"
 
     # Extract state counts.
     states_found = 0
@@ -162,14 +165,10 @@ def parse_tlc_output(module: str, output: str, returncode: int, elapsed: float) 
     )
 
 
-# Modules to check with their corresponding .cfg files (if any)
-MODULES_TO_CHECK = [
-    ("Magma", None),
-    ("MagmaModel", "MagmaModel.cfg"),
-    ("EquationChecking", "EquationChecking.cfg"),
-    ("InvariantCheck", None),
-    ("TEST_MODEL", None),
-]
+# Modules to check with their .cfg files. Only Size2Check has something for TLC
+# to run: Magma and Invariants just define operators, and the other modules are
+# sketches that do not parse.
+MODULES_TO_CHECK: list[tuple[str, str | None]] = [("Size2Check", "Size2Check.cfg")]
 
 
 def run_all_checks(timeout: int = 120, verbose: bool = False) -> list[TLCResult]:
@@ -211,7 +210,10 @@ def print_summary(results: list[TLCResult]) -> int:
             if r.status in ("fail", "error"):
                 print(f"  - {r.module}: {r.message}")
 
-    return 0 if failed == 0 and errors == 0 else 1
+    if passed == 0:
+        print("\nNo module was checked successfully.")
+
+    return 0 if passed > 0 and failed == 0 and errors == 0 else 1
 
 
 def main() -> int:
@@ -247,7 +249,7 @@ def main() -> int:
             }
             for r in results
         ]
-        Path(args.json).write_text(json.dumps(data, indent=2))
+        Path(args.json).write_text(json.dumps(data, indent=2) + "\n")
 
     return print_summary(results)
 

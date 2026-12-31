@@ -26,9 +26,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from decision_procedure import DecisionProcedure, PredictionResult
-from etp_equations import ETPEquations
-from implication_oracle import ImplicationOracle
+from decision_procedure import DecisionProcedure, PredictionResult  # noqa: E402
+from etp_equations import ETPEquations  # noqa: E402
+from implication_oracle import ImplicationOracle  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -131,9 +131,14 @@ _PHASE_SUGGESTIONS: dict[str, str] = {
         " The delegated counterexample/heuristic phase rejected an implication"
         " the matrix confirms; widen the analyzer's acceptance criteria."
     ),
+    "P5d-completion": (
+        "Phase 5d errors: the completion prover claimed an implication that ground"
+        " truth rejects. Its steps are sound by design, so look for a bug in"
+        " src/completion.py."
+    ),
     "P6-default": (
         "Phase 6 errors: the default FALSE catchall misses true implications."
-        " This is the main area for new rules."
+        " Raise the search bounds in src/completion.py or add rules."
     ),
 }
 
@@ -167,7 +172,6 @@ class ErrorAnalyzer:
     def collect_errors(self, sample: int | None = None) -> list[ErrorRecord]:
         """Iterate all pairs (or a random sample) and collect misclassifications."""
         errors: list[ErrorRecord] = []
-        collapse_ids = self.proc.collapse_ids
 
         pairs = self._random_pairs(sample) if sample is not None else self._all_pairs()
 
@@ -248,7 +252,8 @@ class ErrorAnalyzer:
         """
         buckets: dict[tuple, list[ErrorRecord]] = defaultdict(list)
         for err in errors:
-            buckets[(err.error_type, err.phase, err.h_depth, err.t_depth, err.new_vars_in_target)].append(err)
+            key = (err.error_type, err.phase, err.h_depth, err.t_depth, err.new_vars_in_target)
+            buckets[key].append(err)
 
         total = len(errors) if errors else 1
         patterns = []
@@ -285,11 +290,10 @@ class ErrorAnalyzer:
         fp_count = sum(1 for e in errors if e.error_type == "FP")
         fn_count = sum(1 for e in errors if e.error_type == "FN")
 
-        total_pairs = (
-            sample
-            if sample is not None
-            else len(self.oracle._eq_ids) * len(self.oracle._col_eq_ids)
-        )
+        # _random_pairs draws without replacement, so it stops at the matrix size.
+        total_pairs = len(self.oracle._eq_ids) * len(self.oracle._col_eq_ids)
+        if sample is not None:
+            total_pairs = min(sample, total_pairs)
 
         by_phase_grouped = self.group_errors(errors, "phase")
         by_phase = {k: len(v) for k, v in by_phase_grouped.items()}
@@ -342,7 +346,10 @@ class ErrorAnalyzer:
             b = p["bucket"]
             print(f"\n  #{i}: {p['count']:,} errors ({p['pct_of_total']:.1f}% of total)")
             print(f"      Type: {b['error_type']}, Phase: {b['phase']}")
-            print(f"      h_depth={b['h_depth']}, t_depth={b['t_depth']}, new_vars={b['new_vars_in_target']}")
+            print(
+                f"      h_depth={b['h_depth']}, t_depth={b['t_depth']},"
+                f" new_vars={b['new_vars_in_target']}"
+            )
             print(f"      Example: E{p['example']['h_id']} -> E{p['example']['t_id']}")
 
         print(f"\n{'─' * 70}")

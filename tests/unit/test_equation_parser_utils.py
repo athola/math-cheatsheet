@@ -8,9 +8,12 @@ Feature: Shared equation tokenization
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from equation_parser_utils import tokenize_equation
+from term import parse_equation_terms
 
 
 class TestTokenizeEquation:
@@ -88,3 +91,30 @@ class TestTokenizeEquation:
         Then tokens are ['x', '=', 'x']
         """
         assert tokenize_equation("x = x") == ["x", "=", "x"]
+
+
+class TestVariableNames:
+    @pytest.mark.unit
+    def test_digits_belong_to_the_name(self):
+        """``x1`` and ``x2`` are different variables, not two copies of ``x``."""
+        assert tokenize_equation("x1 * x2 = x2") == ["x1", "*", "x2", "=", "x2"]
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("text", ["x1 * x2 = x2 * x1", "x1*x2=x2*x1"])
+    def test_numbered_commutativity_is_not_a_tautology(self, text: str):
+        lhs, rhs = parse_equation_terms(text)
+        assert lhs != rhs
+        assert lhs.variables() == {"x1", "x2"}
+
+
+class TestUnknownCharacters:
+    """Dropping a character would silently change which law is analysed (#54)."""
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("text", "char", "position"),
+        [("x ⊕ y", "⊕", 2), ("1x * y", "1", 0), ("x_1 * y", "_", 1), ("x * y'", "'", 5)],
+    )
+    def test_raises_with_location(self, text: str, char: str, position: int):
+        with pytest.raises(ValueError, match=re.escape(f"{char!r} at position {position}")):
+            tokenize_equation(text)

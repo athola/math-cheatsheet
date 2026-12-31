@@ -4,68 +4,25 @@ Uses small synthetic fixtures (5x5 matrix) for fast tests.
 Real 22M evaluation tests are marked @pytest.mark.slow.
 """
 
-import csv
 import json
+from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 import competition_evaluator as ce
 from competition_evaluator import (
-    ComparisonReport,
     CompetitionEvaluator,
     EvalResult,
+    _load_problems,
     build_parser,
 )
+from decision_procedure import PredictionResult
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def equations_file(tmp_path: Path) -> Path:
-    """Create a small equations file (5 equations).
-
-    Line N = Equation N:
-      1: x = x         (tautology)
-      2: x = y         (collapse: forces |M|=1)
-      3: x ◇ y = y ◇ x (commutativity, 2 vars)
-      4: x ◇ y = x     (left projection, 2 vars)
-      5: x ◇ y = z     (has new var z, 3 vars)
-    """
-    eq_path = tmp_path / "equations.txt"
-    eq_path.write_text(
-        "x = x\nx = y\nx ◇ y = y ◇ x\nx ◇ y = x\nx ◇ y = z\n",
-        encoding="utf-8",
-    )
-    return eq_path
-
-
-@pytest.fixture
-def oracle_csv(tmp_path: Path) -> Path:
-    """Create a 5x5 implication matrix.
-
-    Encodes:
-      Eq1 (tautology): implies only itself
-      Eq2 (collapse): implies everything
-      Eq3 (commutative): implies 1, 3
-      Eq4 (projection): implies 1, 4
-      Eq5 (3-var): implies 1, 2, 5 (collapse-like)
-    """
-    csv_path = tmp_path / "implications.csv"
-    matrix = [
-        [3, -3, -3, -3, -3],  # Eq1: tautology
-        [3, 3, 3, 3, 3],  # Eq2: collapse
-        [3, -3, 3, -3, -3],  # Eq3
-        [3, -3, -3, 3, -3],  # Eq4
-        [3, 3, -3, -3, 3],  # Eq5
-    ]
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        for row in matrix:
-            writer.writerow(row)
-    return csv_path
 
 
 @pytest.fixture
@@ -148,18 +105,15 @@ class TestEvalResult:
         assert result.precision == 0.0  # no positive predictions
         assert result.recall == 0.0  # no actual positives
 
+    def test_recall_when_most_true_pairs_are_missed(self):
+        """Given 1 true pair found and 3 missed, When scored, Then recall is 1/4, not 0."""
+        result = EvalResult.from_counts(tp=1, fp=0, tn=0, fn=3, elapsed_seconds=0.1)
+        assert result.recall == pytest.approx(0.25)
+
     def test_from_counts_zero_total(self):
         result = EvalResult.from_counts(tp=0, fp=0, tn=0, fn=0, elapsed_seconds=0.0)
         assert result.accuracy == 0.0
         assert result.total == 0
-
-    def test_confusion_matrix_structure(self):
-        result = EvalResult.from_counts(tp=5, fp=3, tn=7, fn=2, elapsed_seconds=0.5)
-        cm = result.confusion_matrix
-        assert cm["predicted_true"]["actual_true"] == 5
-        assert cm["predicted_true"]["actual_false"] == 3
-        assert cm["predicted_false"]["actual_true"] == 2
-        assert cm["predicted_false"]["actual_false"] == 7
 
     def test_f1_score(self):
         result = EvalResult.from_counts(tp=10, fp=2, tn=80, fn=8, elapsed_seconds=1.0)
@@ -172,35 +126,24 @@ class TestEvalResult:
 
 
 # ---------------------------------------------------------------------------
-# evaluate_full_matrix
+# Overall result
 # ---------------------------------------------------------------------------
 
 
 class TestEvaluateFullMatrix:
-    def test_returns_eval_result(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
-        assert isinstance(result, EvalResult)
-
     def test_total_matches_matrix_size(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
+        result = evaluator.evaluate_matrix_with_categories()[0]
         # 5x5 matrix = 25 cells, all should be evaluated (all 3 or -3)
         assert result.total == 25
 
-    def test_accuracy_is_reasonable(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
-        # With a 5x5 test matrix the procedure should do well
-        assert result.accuracy > 0.5
-
-    def test_counts_sum_to_total(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
-        assert result.tp + result.fp + result.tn + result.fn == result.total
-
-    def test_elapsed_time_recorded(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
-        assert result.elapsed_seconds >= 0.0
+    def test_counts_match_the_fixture_matrix(self, evaluator: CompetitionEvaluator):
+        result = evaluator.evaluate_matrix_with_categories()[0]
+        # The two false positives are E5 => E3 and E5 => E4, which are true: the
+        # fixture's row 5 is deliberately wrong.
+        assert (result.tp, result.fp, result.tn, result.fn) == (13, 2, 10, 0)
 
     def test_phase_breakdown_present(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_full_matrix()
+        result = evaluator.evaluate_matrix_with_categories()[0]
         assert result.phase_breakdown is not None
         # At minimum P0-self should be present (diagonal)
         assert "P0-self" in result.phase_breakdown
@@ -212,19 +155,11 @@ class TestEvaluateFullMatrix:
 
 
 class TestEvaluateCompetitionProblems:
-    def test_returns_eval_result(self, evaluator: CompetitionEvaluator, competition_file: Path):
-        result = evaluator.evaluate_competition_problems(str(competition_file))
-        assert isinstance(result, EvalResult)
-
     def test_total_matches_problem_count(
         self, evaluator: CompetitionEvaluator, competition_file: Path
     ):
         result = evaluator.evaluate_competition_problems(str(competition_file))
         assert result.total == 5
-
-    def test_counts_sum_to_total(self, evaluator: CompetitionEvaluator, competition_file: Path):
-        result = evaluator.evaluate_competition_problems(str(competition_file))
-        assert result.tp + result.fp + result.tn + result.fn == result.total
 
     def test_handles_json_format(self, evaluator: CompetitionEvaluator, synthetic_json_file: Path):
         """Should handle both JSONL and JSON array format."""
@@ -233,26 +168,19 @@ class TestEvaluateCompetitionProblems:
 
 
 # ---------------------------------------------------------------------------
-# evaluate_by_category
+# Results per category
 # ---------------------------------------------------------------------------
 
 
 class TestEvaluateByCategory:
-    def test_returns_dict_of_eval_results(self, evaluator: CompetitionEvaluator):
-        categories = evaluator.evaluate_by_category()
-        assert isinstance(categories, dict)
-        for key, val in categories.items():
-            assert isinstance(key, str)
-            assert isinstance(val, EvalResult)
-
     def test_categories_cover_all_pairs(self, evaluator: CompetitionEvaluator):
-        categories = evaluator.evaluate_by_category()
+        categories = evaluator.evaluate_matrix_with_categories()[1]
         total = sum(er.total for er in categories.values())
         # Should cover all 25 pairs in 5x5 matrix
         assert total == 25
 
     def test_known_categories_present(self, evaluator: CompetitionEvaluator):
-        categories = evaluator.evaluate_by_category()
+        categories = evaluator.evaluate_matrix_with_categories()[1]
         # Our small test set has collapse (eq2) and tautology (eq1)
         category_names = set(categories.keys())
         # At least "collapse" should be there since eq2 is collapse
@@ -275,7 +203,7 @@ class TestEvaluateByCategory:
             return float(tick["n"])
 
         monkeypatch.setattr(ce.time, "time", fake_time)
-        categories = evaluator.evaluate_by_category()
+        categories = evaluator.evaluate_matrix_with_categories()[1]
         times = sorted(r.elapsed_seconds for r in categories.values())
         # With the fake clock, every elapsed reading is a positive integer count
         # of clock ticks. An averaged implementation would produce identical
@@ -288,29 +216,67 @@ class TestEvaluateByCategory:
 
 
 # ---------------------------------------------------------------------------
-# compare_versions
+# Large matrices are scored on all cores
 # ---------------------------------------------------------------------------
 
 
-class TestCompareVersions:
-    def test_compare_two_results(self):
-        r1 = EvalResult.from_counts(tp=80, fp=5, tn=10, fn=5, elapsed_seconds=1.0)
-        r2 = EvalResult.from_counts(tp=85, fp=3, tn=10, fn=2, elapsed_seconds=0.8)
-        report = CompetitionEvaluator.compare_versions([("v1", r1), ("v2", r2)])
-        assert isinstance(report, ComparisonReport)
-        assert len(report.results) == 2
-        assert report.best_version == "v2"
+def test_parallel_scoring_gives_the_same_results(
+    evaluator: CompetitionEvaluator, monkeypatch: pytest.MonkeyPatch
+):
+    def untimed(scores: tuple[EvalResult, dict[str, EvalResult]]):
+        overall, categories = scores
+        return (
+            replace(overall, elapsed_seconds=0.0),
+            {name: replace(r, elapsed_seconds=0.0) for name, r in categories.items()},
+        )
 
-    def test_compare_single_result(self):
-        r1 = EvalResult.from_counts(tp=50, fp=5, tn=40, fn=5, elapsed_seconds=1.0)
-        report = CompetitionEvaluator.compare_versions([("only", r1)])
-        assert report.best_version == "only"
+    serial = untimed(evaluator.evaluate_matrix_with_categories())
+    assert 0 < serial[0].tp < serial[0].total
+    monkeypatch.setattr(ce, "_PARALLEL_FROM", 1)
+    with mock.patch.object(ce, "ProcessPoolExecutor", wraps=ce.ProcessPoolExecutor) as pool:
+        assert untimed(evaluator.evaluate_matrix_with_categories()) == serial
+    pool.assert_called_once()
 
-    def test_compare_identifies_best_accuracy(self):
-        low = EvalResult.from_counts(tp=50, fp=10, tn=30, fn=10, elapsed_seconds=2.0)
-        high = EvalResult.from_counts(tp=90, fp=2, tn=5, fn=3, elapsed_seconds=1.0)
-        report = CompetitionEvaluator.compare_versions([("low", low), ("high", high)])
-        assert report.best_version == "high"
+
+def test_cells_without_an_answer_are_not_scored(evaluator: CompetitionEvaluator):
+    """The loader rejects such cells, so put one straight into the matrix."""
+    everything = evaluator.evaluate_matrix_with_categories()[0].total
+    evaluator.oracle._matrix[0, 0] = 0
+    assert evaluator.evaluate_matrix_with_categories()[0].total == everything - 1
+
+
+def test_competition_mode_fails_when_there_are_no_problem_files(
+    equations_file: Path, oracle_csv: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(tmp_path)
+    argv = ["x", "--mode", "competition"]
+    argv += ["--equations", str(equations_file), "--oracle", str(oracle_csv)]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit, match="No usable problem files"):
+        ce.main()
+
+
+def test_competition_mode_skips_a_saved_error_page(
+    equations_file: Path,
+    oracle_csv: Path,
+    competition_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """A failed download leaves the server's message where the problems should be."""
+    folder = tmp_path / "research" / "data" / "etp" / "competition"
+    folder.mkdir(parents=True)
+    (folder / "normal.jsonl").write_text("Invalid username or password.\n", encoding="utf-8")
+    competition_file.rename(folder / "hard.jsonl")
+    monkeypatch.chdir(tmp_path)
+    argv = ["x", "--mode", "competition"]
+    argv += ["--equations", str(equations_file), "--oracle", str(oracle_csv)]
+    monkeypatch.setattr("sys.argv", argv)
+    ce.main()
+    out = capsys.readouterr().out
+    assert "Skipped" in out and "normal.jsonl is not a problem file" in out
+    assert "Total pairs:  5" in out
 
 
 # ---------------------------------------------------------------------------
@@ -329,11 +295,6 @@ class TestCLIParsing:
         args = parser.parse_args(["--mode", "competition", "--problems", "test.jsonl"])
         assert args.mode == "competition"
         assert args.problems == "test.jsonl"
-
-    def test_compare_mode(self):
-        parser = build_parser()
-        args = parser.parse_args(["--mode", "compare"])
-        assert args.mode == "compare"
 
     def test_custom_data_paths(self):
         parser = build_parser()
@@ -357,11 +318,138 @@ class TestReportFormatting:
         assert "F1" in report
         assert "TP" in report
 
-    def test_comparison_report_string(self):
-        r1 = EvalResult.from_counts(tp=80, fp=5, tn=10, fn=5, elapsed_seconds=1.0)
-        r2 = EvalResult.from_counts(tp=85, fp=3, tn=10, fn=2, elapsed_seconds=0.8)
-        report = CompetitionEvaluator.compare_versions([("v1", r1), ("v2", r2)])
-        text = report.report()
-        assert "v1" in text
-        assert "v2" in text
-        assert "Best" in text
+
+# ---------------------------------------------------------------------------
+# Scoring against known predictions
+# ---------------------------------------------------------------------------
+
+
+class _StubProcedure:
+    """Predicts TRUE for the listed pairs only, so expected counts are exact."""
+
+    def __init__(self, true_pairs: set[tuple[int, int]]):
+        self.true_pairs = true_pairs
+        self.calls = 0
+        self.collapse_ids: frozenset[int] = frozenset()
+
+    def predict(self, h_id: int, t_id: int) -> PredictionResult:
+        self.calls += 1
+        return PredictionResult((h_id, t_id) in self.true_pairs, "P6-default", "stub")
+
+    def predict_bool(self, h_id: int, t_id: int) -> bool:
+        return self.predict(h_id, t_id).prediction
+
+
+def _counts(result: EvalResult) -> tuple[int, int, int, int]:
+    return (result.tp, result.fp, result.tn, result.fn)
+
+
+class TestScoring:
+    """The fixture matrix has 13 TRUE cells out of 25."""
+
+    @pytest.fixture
+    def stub(self, evaluator: CompetitionEvaluator) -> _StubProcedure:
+        # Three correct TRUE predictions (one on the collapse row) and one wrong.
+        stub = _StubProcedure({(1, 1), (2, 5), (3, 1), (3, 4)})
+        evaluator.procedure = stub  # type: ignore[assignment]
+        return stub
+
+    def test_full_matrix_counts(self, evaluator: CompetitionEvaluator, stub: _StubProcedure):
+        assert _counts(evaluator.evaluate_matrix_with_categories()[0]) == (3, 1, 11, 10)
+
+    def test_category_counts(self, evaluator: CompetitionEvaluator, stub: _StubProcedure):
+        assert _counts(evaluator.evaluate_matrix_with_categories()[1]["collapse"]) == (1, 0, 0, 4)
+
+    def test_overall_time_is_the_time_waited(
+        self,
+        evaluator: CompetitionEvaluator,
+        stub: _StubProcedure,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Rows scored at the same time must not have their times added up."""
+        ticks = iter(range(1000))
+        monkeypatch.setattr(ce.time, "time", lambda: float(next(ticks)))
+        overall, categories = evaluator.evaluate_matrix_with_categories()
+        # Five rows of two readings each, between a first and a last reading.
+        assert overall.elapsed_seconds == 11.0
+        assert sum(r.elapsed_seconds for r in categories.values()) == 5.0
+
+    def test_competition_counts(
+        self, evaluator: CompetitionEvaluator, stub: _StubProcedure, competition_file: Path
+    ):
+        result = evaluator.evaluate_competition_problems(str(competition_file))
+        assert _counts(result) == (0, 1, 2, 2)
+
+    def test_full_mode_predicts_each_pair_once(
+        self,
+        evaluator: CompetitionEvaluator,
+        stub: _StubProcedure,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        monkeypatch.setattr(ce, "CompetitionEvaluator", lambda *_a: evaluator)
+        monkeypatch.setattr("sys.argv", ["competition_evaluator", "--mode", "full"])
+        ce.main()
+        assert stub.calls == 25
+        assert "Category breakdown" in capsys.readouterr().out
+
+
+class TestLoadProblemsValidation:
+    """A malformed record must be rejected, not scored as a prediction."""
+
+    @pytest.mark.parametrize(
+        ("record", "message"),
+        [
+            ({"answer": True}, "missing hypothesis/target id"),
+            ({"hypothesis_id": 1, "answer": True}, "missing hypothesis/target id"),
+            ({"hypothesis_id": "1", "target_id": 2, "answer": True}, "non-integer hypothesis_id"),
+            ({"hypothesis_id": 1, "target_id": True, "answer": True}, "non-integer target_id"),
+            ({"hypothesis_id": 1, "target_id": 2}, "missing 'answer'"),
+            ({"hypothesis_id": 1, "target_id": 2, "answer": "FALSE"}, "non-boolean 'answer'"),
+            ({"hypothesis_id": 1, "target_id": 2, "answer": None}, "non-boolean 'answer'"),
+        ],
+    )
+    def test_malformed_record_is_rejected(self, tmp_path: Path, record: dict, message: str):
+        good = {"hypothesis_id": 1, "target_id": 2, "answer": True}
+        path = tmp_path / "problems.jsonl"
+        path.write_text(json.dumps(good) + "\n" + json.dumps(record) + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=f"record 1 .*{message}"):
+            _load_problems(path)
+
+
+def test_load_problems_reads_an_object_with_a_problems_list(tmp_path: Path):
+    path = tmp_path / "problems.json"
+    record = {"equation_1_id": 1, "equation_2_id": 2, "answer": False}
+    path.write_text(json.dumps({"count": 1, "problems": [record]}, indent=2), encoding="utf-8")
+    assert _load_problems(path) == [{"hypothesis_id": 1, "target_id": 2, "answer": False}]
+
+
+def test_load_problems_reads_a_single_jsonl_record(tmp_path: Path):
+    path = tmp_path / "problems.jsonl"
+    record = {"hypothesis_id": 1, "target_id": 2, "answer": True}
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert _load_problems(path) == [record]
+
+
+def test_elapsed_time_is_a_duration(tmp_path, evaluator):
+    """Given one problem, When evaluated, Then the time is a duration, not a clock reading."""
+    path = tmp_path / "one.jsonl"
+    path.write_text('{"hypothesis_id": 3, "target_id": 1, "answer": true}\n', encoding="utf-8")
+    result = evaluator.evaluate_competition_problems(str(path))
+    assert (result.tp, result.total) == (1, 1)
+    assert 0 <= result.elapsed_seconds < 60
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        EvalResult.from_counts(tp=1, fp=0, tn=0, fn=0, elapsed_seconds=0.1),
+        PredictionResult(prediction=True, phase="P2-collapse", reason="collapse"),
+    ],
+    ids=["evaluation", "prediction"],
+)
+def test_results_cannot_be_changed(result):
+    """Given a result, When a field is set, Then it raises, so that reports stay as measured."""
+    field = fields(result)[0].name
+    with pytest.raises(FrozenInstanceError):
+        setattr(result, field, None)

@@ -2,66 +2,66 @@
 
 **Project**: Math Cheatsheet - STEP Equational Theories Challenge
 **Date**: March 17, 2026
-**Version**: 1.0
+**Last updated**: December 30, 2026
 
 ---
 
-## Executive Summary
+## Summary
 
-This document describes the formal verification methodology used to create and validate the math cheatsheet for equation implications. We employed a dual-tool approach combining **Lean 4** (proof assistant) for theorem proving and **TLA+** (model checker) for counterexample discovery.
+Lean 4 checks proofs, and TLA+ enumerates small magmas to refute implications.
+Both cover a few representative facts about common laws. The 99.98% agreement
+in the [README](../README.md#status) comes from the Python decision procedure,
+which is tested separately.
 
 ---
 
 ## Tools and Infrastructure
 
-### Lean 4 (v4.28.0)
+### Lean 4 (v4.37.1)
 
-**Purpose**: Formal proof verification for true implications
+**Purpose**: Checking proofs about equations and implications
 
 **Setup**:
 ```bash
-# Installation via elan
+# Install elan, which reads the version from lean/lean-toolchain
 curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh
 
-# Lake project configuration
-# lean/EquationalTheories/lakefile.lean
+# Download prebuilt mathlib (configured in lean/lakefile.toml)
+cd lean && lake exe cache get
 ```
 
 **Project Structure**:
 - `lean/EquationalTheories/Core.lean` - Core equational theory definitions
-- `lean/EquationalTheories/Implication.lean` - Implication verification workflows
 - `lean/EquationalTheories/Basic.lean` - Basic magma structures
-- `lean/.lake/packages/mathlib/` - Mathlib v4.28.0 dependency
+- `lean/EquationalTheories/Invariants.lean` - Theorems about terms and implications
 
 **Key Definitions**:
 ```lean
-structure Magma where
-  Carrier : Type
+structure Magma (Carrier : Type) where
   op : Carrier → Carrier → Carrier
 
 structure Equation where
   lhs : Term
   rhs : Term
 
-def satisfies (M : Magma) (e : Equation) : Prop :=
-  -- M satisfies equation e
+def MagmaSatisfies {α : Type} (m : Magma α) (e : Equation) : Prop :=
+  ∀ assignment : Nat → α,
+    satisfies m.op assignment e.lhs = satisfies m.op assignment e.rhs
 ```
 
 ### TLA+ (Model Checker)
 
 **Purpose**: Counterexample discovery for false implications
 
-**Setup**:
-- TLA+ Toolbox installation
-- TLC model checker configuration
-- Custom specification modules
+**Setup**: install Java 17 or newer, then run `make tla-setup` to download
+`tla2tools.jar`.
 
 **Project Structure**:
-- `tla/MagmaSpecifications/Magma.tla` - Core magma definition
-- `tla/MagmaSpecifications/EquationChecking.tla` - Equation verification
-- `tla/MagmaSpecifications/MagmaModel.tla` - Model definitions
-- `tla/Counterexamples/CounterexampleExplorer.tla` - Counterexample search
-- `tla/Counterexamples/counterexample_db.py` - Counterexample database
+- `tla/MagmaSpecifications/Size2Check.tla` - The only specification TLC checks
+- `tla/MagmaSpecifications/Magma.tla` - Operator library, not checked by itself
+- `tla/Counterexamples/counterexample_db.py` - Counterexample database (Python)
+
+See [`tla/README.md`](../tla/README.md) for how to run them.
 
 ---
 
@@ -69,42 +69,40 @@ def satisfies (M : Magma) (e : Equation) : Prop :=
 
 ### Step 1: Encode Equations in Lean
 
-Each equation from the STEP dataset is encoded as a Lean structure:
+The laws used in the proofs are defined by hand in `Core.lean`, with variables
+as numbers:
 
 ```lean
 def associativity : Equation :=
-  ⟨Term.app (Term.app (Term.var "x") (Term.var "y")) (Term.var "z"),
-   Term.app (Term.var "x") (Term.app (Term.var "y") (Term.var "z"))⟩
+  ⟨Term.app (Term.app (Term.var 0) (Term.var 1)) (Term.var 2),
+   Term.app (Term.var 0) (Term.app (Term.var 1) (Term.var 2))⟩
 ```
 
-### Step 2: Prove True Implications
+### Step 2: Prove Facts in Lean
 
-For implications believed to be true, construct formal Lean proofs:
+To refute an implication, give a magma that satisfies the first law and not the
+second. This proof is in `Invariants.lean`:
 
 ```lean
-theorem twoSidedIdentityImpliesLeftIdentity :
-  ∀ (M : Magma) (∃ e, ∀ x, M.op e x = x ∧ M.op x e = x) →
-  ∃ e, ∀ x, M.op e x = x := by
-  -- Proof construction
+theorem idemp_not_implies_comm :
+    ¬ implies StdEqn.idempotence StdEqn.commutativity := by
+  intro h
+  exact leftProj2_not_commutative (h leftProj2 leftProj2_idempotent)
 ```
 
-### Step 3: Search for Counterexamples in TLA+
+### Step 3: Enumerate Small Magmas in TLA+
 
-For implications believed to be false, use TLA+ to find countermodels:
+`Size2Check.tla` states that a counterexample exists among the 16 operations of
+size 2, and TLC evaluates the statement:
 
 ```tla
----- MODULE CounterexampleExplorer ----
-EXTENDS Magma, EquationChecking
-
-FindCounterexample(e1, e2) ==
-  CHOOSE m \in MagmasOfSize(2) :
-    Satisfies(m, e1) /\ ~Satisfies(m, e2)
-====
+AssocNotCommExists ==
+    \E op \in AllOps : IsAssociative(op) /\ ~IsCommutative(op)
 ```
 
 ### Step 4: Extract Patterns
 
-Analyze proofs and counterexamples to extract reusable patterns:
+The first cheatsheets (`v1.txt`, `v2.txt`) list rules of these kinds:
 
 **From Proofs**:
 - Identity element rules
@@ -120,100 +118,80 @@ Analyze proofs and counterexamples to extract reusable patterns:
 
 ## Verified Implications
 
-### True Implications (Lean Verified)
+Only the rows that name a theorem or a TLC check are machine-checked.
+The others are standard facts argued on paper.
 
-| Implication | Confidence | Lean Module |
-|-------------|------------|-------------|
-| Two-sided identity ⇒ unilateral identity | 100% | Core.lean |
-| Identity + commutative ⇒ two-sided identity | 100% | Implication.lean |
-| Reflexive (identical equations) | 100% | Implication.lean |
-| Standard ⇒ extended associativity | 75% | Derivable |
+### True Implications
 
-### False Implications (TLA+ Verified)
+| Implication | Machine-checked by |
+|-------------|--------------------|
+| Reflexive (identical equations) | `implies_refl` in Core.lean |
+| Transitivity (E₁ ⇒ E₂ and E₂ ⇒ E₃ give E₁ ⇒ E₃) | `implies_trans` in Core.lean |
+| Two-sided identity ⇒ one-sided identity | not machine-checked |
+| Left identity and commutative ⇒ two-sided identity | not machine-checked |
 
-| Implication | Confidence | Counterexample |
-|-------------|------------|----------------|
-| Associativity ⇒ commutativity | 95% | Matrix multiplication |
-| Commutativity ⇒ associativity | 95% | RPS operation |
-| Idempotence ⇒ commutativity | 90% | Asymmetric magma |
-| Left identity ⇒ right identity | 85% | Left-only structures |
-| Left identity ⇒ two-sided identity | 85% | Left-only structures |
+### False Implications
+
+| Implication | Counterexample | Machine-checked by |
+|-------------|----------------|--------------------|
+| Idempotence ⇒ commutativity | Left projection, size 2 | `idemp_not_implies_comm` in Invariants.lean; TLC (Size2Check) |
+| Associativity ⇒ commutativity | Left projection, size 2 | TLC (Size2Check); `cross_language` tests |
+| Commutativity ⇒ associativity | `[[1,1],[1,0]]`, size 2 | `cross_language` tests |
+| Left identity ⇒ right identity | Right projection, size 2 | not machine-checked |
+| Left identity ⇒ two-sided identity | Right projection, size 2 | not machine-checked |
 
 ---
 
 ## Cheatsheet Integration
 
-### From Formal Proofs to Cheatsheet Rules
+`v1.txt` and `v2.txt` attached a confidence to each rule, such as "Non-commutative
+operation: commutativity likely FALSE, 95%". No measurement behind
+those percentages is recorded.
 
-**Lean Proof → Cheatsheet Rule**:
-```
-Lean: ∀ M, (∃e, ∀x, e·x = x ∧ x·e = x) → (∃e, ∀x, e·x = x)
-↓
-Cheatsheet: "IF E₁ has 'e·x = x AND x·e = x' AND E₂ is about identity THEN TRUE"
-```
-
-**TLA+ Counterexample → Red Flag**:
-```
-TLA+: Counterexample found: Matrix multiplication (assoc, not comm)
-↓
-Cheatsheet: "Red flag: Non-commutative operation ⇒ E₁ ⇒ commutativity FALSE (95%)"
-```
-
-### Confidence Levels
-
-| Source | Confidence | Basis |
-|--------|------------|-------|
-| Lean formal proof | 100% | Mechanically verified |
-| TLA+ counterexample | 85-95% | Small exhaustive search |
-| Algebraic derivation | 75% | Manual reasoning |
-| Heuristic pattern | 50-70% | Inductive inference |
+A Lean proof settles an implication, and so does one valid counterexample. Only
+manual arguments and patterns leave doubt. The Python decision procedure, whose
+rules the current cheatsheet (`final.txt`) describes, is scored against the full
+implication matrix.
 
 ---
 
 ## Validation Results
 
-### V1 Validation (Initial)
-- Sample accuracy: 66.67%
-- Lean coverage: 100%
-- TLA+ coverage: 31%
-- Issues: Identity compound handling, extended associativity
-
-### V2 Validation (Improved)
-- Sample accuracy: 100% (on v2 test cases)
-- All critical improvements verified:
-  - ✓ Identity compound (AND) handling
-  - ✓ Extended associativity support
-  - ✓ Reflexive implication detection
+`v1.txt` states six implications with a verdict. `make validate-formal` finds
+one backed by a Lean theorem and two by TLC. For the current cheatsheet, run
+`make harness`.
 
 ---
 
 ## File Artifacts
 
 ### Lean Proofs
-- `lean/EquationalTheories/Core.lean` (225 lines)
-- `lean/EquationalTheories/Implication.lean` (145 lines)
-- `lean/EquationalTheories/Basic.lean` (structural definitions)
+- `lean/EquationalTheories/Core.lean`: `implies_refl`, `implies_trans`, `implies_iff`
+- `lean/EquationalTheories/Invariants.lean`: the other theorems
 
 ### TLA+ Specifications
-- `tla/MagmaSpecifications/*.tla` (core specs)
-- `tla/Counterexamples/CounterexampleExplorer.tla` (236 lines)
-- `tla/Counterexamples/counterexample_db.py` (244 lines)
+- `tla/MagmaSpecifications/Size2Check.tla`, configured by `Size2Check.cfg`
 
-### Python ↔ Lean Tooling (v0.2.1)
-- `src/lean_bridge.py` — emit a Lean 4 `example` block witnessing a
-  FALSE implication, given a finite counterexample magma (#32)
-- `src/lean_coverage.py` — scan `.lean` declarations for remaining
-  `sorry`/`admit` placeholders and report completion rate (#25)
+### Python ↔ Lean Tooling (v0.3.0)
+- `src/lean_bridge.py`:
+  - `counterexample_to_lean_theorem`: emit a theorem
+    `¬ (H_prop → T_prop) := by decide` over the synthesised
+    `op_<name>` on `Fin n`. The negation-of-implication form makes the
+    proposition decidable on the finite carrier. Ten sample
+    counterexamples are checked against `lean` by the `cross_language`
+    tests (#32, #64)
+- `src/lean_coverage.py`: list the declarations that still use `sorry`,
+  `admit` or `axiom` (#25). It logs and skips unreadable files (#61)
 
 ### Cheatsheet Versions
-- `cheatsheet/v1.txt` (6680 bytes, 238 lines) - Initial version
-- `cheatsheet/v2.txt` (9570 bytes, 318 lines) - Improved version
+- `cheatsheet/v1.txt` - Initial version
+- `cheatsheet/v2.txt` - Improved version
+- `cheatsheet/final.txt` - Current version
+- `cheatsheet/competition.txt` - Competition submission (`competition-v1.txt` is the same text)
 
 ### Validation
-- `experiments/validation/validate_cheatsheet.py` - Pattern validator
 - `experiments/validation/formal_validation.py` - Formal coverage checker
-- `experiments/validation/validate_v2.py` - V2 improvement validator
-- `experiments/validation/validation_summary.md` - Results summary
+- `experiments/validation/formal_validation_report.json` - Last saved report
 
 ---
 
@@ -228,7 +206,7 @@ E₁ ⇒ E₂ iff every magma satisfying E₁ also satisfies E₂.
 Formally: Mod(E₁) ⊆ Mod(E₂)
 
 ### Proof Techniques
-1. **Direct Proof**: Assume E₁, derive E2 algebraically
+1. **Direct Proof**: Assume E₁, derive E₂ algebraically
 2. **Counterexample**: Find M ∈ Mod(E₁) \ Mod(E₂)
 3. **Reflexivity**: E₁ ⇒ E₁ (trivially true)
 4. **Symmetry**: For commutativity, x*y = y*x ⇔ y*x = x*y
@@ -239,21 +217,20 @@ Formally: Mod(E₁) ⊆ Mod(E₂)
 
 ### Running Lean Proofs
 ```bash
-cd lean/EquationalTheories
-lake build
-lake exe build
+make lean-check
 ```
 
 ### Running TLA+ Model Checker
 ```bash
-java -cp tla/tla2tools.jar tlc2.TLC -depth 4 \
-  tla/Counterexamples/CounterexampleExplorer.tla
+make tla-check
 ```
+
+GitHub Actions runs both commands when the proofs or specifications change
+(`.github/workflows/formal.yml`).
 
 ### Running Validation
 ```bash
-python3 experiments/validation/validate_v2.py
-python3 experiments/validation/formal_validation.py
+make validate-formal
 ```
 
 ---
@@ -261,14 +238,11 @@ python3 experiments/validation/formal_validation.py
 ## Future Work
 
 ### Short Term
-1. Expand TLA+ coverage for remaining false implications
-2. Add more Lean proofs for edge cases
-3. Improve confidence calibration
+1. Prove the size-2 counterexamples listed as backlog in `Invariants.lean`
 
 ### Long Term
-1. Automate Lean proof generation
-2. Integrate with formal SAT solvers
-3. Build comprehensive implication database
+1. Generate Lean proofs for true implications (counterexamples are generated already)
+2. Search larger magmas with a SAT solver
 
 ---
 
@@ -277,8 +251,4 @@ python3 experiments/validation/formal_validation.py
 1. **Lean Documentation**: https://leanprover.github.io/
 2. **TLA+ Specification Language**: https://lamport.azurewebsites.net/tla/tla.html
 3. **Mathlib**: https://github.com/leanprover-community/mathlib4
-4. **STEP Challenge Rules**: Competition specification document
-
----
-
-*This summary documents the formal verification approach used to create a rigorously-grounded cheatsheet for the STEP Equational Theories Challenge.*
+4. **Competition rules**: [competition-rules-analysis.md](archive/competition-rules-analysis.md)

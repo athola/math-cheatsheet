@@ -8,12 +8,20 @@ Uses a small synthetic 4x4 CSV fixture representing 4 equations:
 """
 
 import csv
+import hashlib
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from implication_oracle import ImplicationOracle
+from implication_oracle import _ENCODING, ImplicationOracle
+
+
+def _sha256_of(path: Path) -> str:
+    """Compute the SHA-256 hex digest of a file (test-only helper)."""
+    h = hashlib.sha256()
+    h.update(path.read_bytes())
+    return h.hexdigest()
 
 
 @pytest.fixture
@@ -79,26 +87,18 @@ class TestQuery:
         assert oracle.query(3, 3) is True
         assert oracle.query(3, 4) is False
 
+    def test_columns_are_targets(self, oracle: ImplicationOracle):
+        """Every law implies the tautology; only the collapse law implies itself."""
+        assert [h for h in range(1, 5) if oracle.query(h, 1)] == [1, 2, 3, 4]
+        assert [h for h in range(1, 5) if oracle.query(h, 2)] == [2]
+
     def test_out_of_range_returns_none(self, oracle: ImplicationOracle):
         assert oracle.query(0, 1) is None
         assert oracle.query(1, 5) is None
         assert oracle.query(99, 99) is None
 
 
-class TestQueryRaw:
-    def test_returns_raw_value(self, oracle: ImplicationOracle):
-        assert oracle.query_raw(1, 1) == 3
-        assert oracle.query_raw(1, 2) == -3
-
-    def test_out_of_range_raises_keyerror(self, oracle: ImplicationOracle):
-        """Regression #31: query_raw must raise instead of returning 0."""
-        with pytest.raises(KeyError, match="out of range"):
-            oracle.query_raw(99, 1)
-        with pytest.raises(KeyError, match="out of range"):
-            oracle.query_raw(1, 99)
-
-
-class TestRowColCounts:
+class TestRowCounts:
     def test_tautology_row_count(self, oracle: ImplicationOracle):
         assert oracle.row_true_count(1) == 1
 
@@ -110,22 +110,9 @@ class TestRowColCounts:
         assert oracle.row_true_count(4) == 2
 
     def test_out_of_range_row_count_raises(self, oracle: ImplicationOracle):
-        """Unknown ID raises KeyError, consistent with query_raw (regression #31)."""
+        """Unknown ID raises KeyError instead of counting 0 (regression #31)."""
         with pytest.raises(KeyError, match="99"):
             oracle.row_true_count(99)
-
-    def test_tautology_col_count(self, oracle: ImplicationOracle):
-        """Everything implies the tautology."""
-        assert oracle.col_true_count(1) == 4
-
-    def test_collapse_col_count(self, oracle: ImplicationOracle):
-        """Only collapse implies itself here."""
-        assert oracle.col_true_count(2) == 1
-
-    def test_out_of_range_col_count_raises(self, oracle: ImplicationOracle):
-        """Unknown ID raises KeyError, consistent with query_raw (regression #31)."""
-        with pytest.raises(KeyError, match="99"):
-            oracle.col_true_count(99)
 
 
 class TestClassification:
@@ -143,49 +130,6 @@ class TestClassification:
         assert oracle.is_collapse(2) is True
         assert oracle.is_collapse(1) is False
         assert oracle.is_collapse(3) is False
-
-
-class TestStats:
-    def test_stats_keys(self, oracle: ImplicationOracle):
-        stats = oracle.stats()
-        assert "shape" in stats
-        assert "proven_true" in stats
-        assert "proven_false" in stats
-        assert stats["equation_ids"] == (1, 4)
-
-    def test_stats_counts(self, oracle: ImplicationOracle):
-        stats = oracle.stats()
-        assert stats["proven_true"] == 9  # count of 3s: 1+4+2+2
-        assert stats["proven_false"] == 7  # count of -3s: 3+0+2+2
-        assert stats["conj_true"] == 0
-        assert stats["conj_false"] == 0
-
-
-class TestAccuracyOf:
-    def test_perfect_predictor(self, oracle: ImplicationOracle):
-        """A predictor that always matches the oracle gets 100% accuracy."""
-        result = oracle.accuracy_of(lambda h, t: oracle.query(h, t))
-        assert result["accuracy"] == 1.0
-        assert result["fp"] == 0
-        assert result["fn"] == 0
-
-    def test_always_true_predictor(self, oracle: ImplicationOracle):
-        """Always-true predictor gets all TPs right but many FPs."""
-        result = oracle.accuracy_of(lambda _h, _t: True)
-        assert result["tp"] == 9
-        assert result["fp"] == 7
-        assert result["tn"] == 0
-        assert result["fn"] == 0
-        assert result["recall"] == 1.0
-
-    def test_always_false_predictor(self, oracle: ImplicationOracle):
-        """Always-false predictor gets all TNs right but many FNs."""
-        result = oracle.accuracy_of(lambda _h, _t: False)
-        assert result["tp"] == 0
-        assert result["fp"] == 0
-        assert result["tn"] == 7
-        assert result["fn"] == 9
-        assert result["precision"] == 0.0
 
 
 class TestConjValueHandling:
@@ -206,12 +150,6 @@ class TestConjValueHandling:
 
 class TestEquivalenceClass:
     """Test equivalence_class() method that groups equations by row profile."""
-
-    def test_self_is_same_class(self, oracle: ImplicationOracle):
-        """An equation is in the same class as itself."""
-        c1 = oracle.equivalence_class(1)
-        assert c1 is not None
-        assert c1 == oracle.equivalence_class(1)
 
     def test_distinct_profiles_different_classes(self, oracle: ImplicationOracle):
         """Equations with different row profiles get different class IDs."""
@@ -239,35 +177,54 @@ class TestEquivalenceClass:
         assert oracle.equivalence_class(1) != oracle.equivalence_class(2)
         assert oracle.equivalence_class(1) != oracle.equivalence_class(4)
 
+    def test_proven_and_conjectured_rows_share_a_class(self, tmp_path: Path):
+        """Classes compare truth values, not how each one was established."""
+        csv_path = tmp_path / "mixed.csv"
+        csv_path.write_text("3,4,-3\n4,3,-4\n3,3,3\n", encoding="utf-8")
+        oracle = ImplicationOracle(csv_path)
+        assert oracle.equivalence_class(1) == oracle.equivalence_class(2)
+        assert oracle.equivalence_class(1) != oracle.equivalence_class(3)
+
     def test_out_of_range_returns_none(self, oracle: ImplicationOracle):
         """Out-of-range equation ID returns None."""
         assert oracle.equivalence_class(99) is None
         assert oracle.equivalence_class(0) is None
 
-    def test_equivalence_classes_property(self, tmp_path: Path):
-        """The equivalence_classes property returns a dict of class_id -> set of eq_ids."""
-        csv_path = tmp_path / "equiv.csv"
-        matrix = [
-            [3, -3, 3, -3],  # Eq1
-            [3, 3, 3, 3],  # Eq2
-            [3, -3, 3, -3],  # Eq3: same as Eq1
-            [3, -3, -3, 3],  # Eq4
-        ]
-        with open(csv_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            for row in matrix:
-                writer.writerow(row)
-        oracle = ImplicationOracle(csv_path)
 
-        classes = oracle.equivalence_classes
-        # Find class containing Eq1 and Eq3
-        eq1_class = oracle.equivalence_class(1)
-        assert eq1_class is not None
-        assert classes[eq1_class] == {1, 3}
-        # Eq2 and Eq4 are singletons
-        eq2_class = oracle.equivalence_class(2)
-        assert eq2_class is not None
-        assert classes[eq2_class] == {2}
+class TestVerifyDigestEarlyReturn:
+    """``_verify_digest``'s
+    early return when no expected digest was supplied. The caller
+    already gates on this condition, but the defensive guard is the
+    second line of defence and worth pinning.
+    """
+
+    def test_verify_digest_returns_silently_when_no_expected_sha(self, oracle: ImplicationOracle):
+        # Force the no-digest state and call _verify_digest directly.
+        original = oracle._expected_sha256
+        oracle._expected_sha256 = None
+        try:
+            # Must not raise and must not even open the file.
+            assert oracle._verify_digest() is None
+        finally:
+            oracle._expected_sha256 = original
+
+
+class TestEncodingSingleSourceOfTruth:
+    """Feature: _ENCODING drives both decode_truth and _VALID_VALUES (#53)."""
+
+    def test_decode_truth_consistent_with_valid_values(self):
+        for raw, expected in _ENCODING.items():
+            assert ImplicationOracle.decode_truth(raw) is expected
+        # Anything outside the encoding decodes to None.
+        assert ImplicationOracle.decode_truth(0) is None
+        assert ImplicationOracle.decode_truth(99) is None
+
+    @pytest.mark.parametrize("value", [3.9, -3.5, "3", None, 0])
+    def test_decode_truth_does_not_round_or_convert(self, value):
+        assert ImplicationOracle.decode_truth(value) is None
+
+    def test_decode_truth_accepts_numpy_integers(self):
+        assert ImplicationOracle.decode_truth(np.int8(-4)) is False
 
 
 class TestShapeValidation:
@@ -311,7 +268,88 @@ class TestShapeValidation:
         with pytest.raises(ValueError, match="value|encoding"):
             ImplicationOracle(csv_path)
 
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            ("", "is empty"),
+            ("3,3\n3,x\n", "row 2.*'x'"),
+            ("3,3\n3,\n", "row 2"),
+            ("3,3\n300,3\n", "value 300 at row 2, column 1"),
+        ],
+    )
+    def test_malformed_file_names_the_problem(self, tmp_path: Path, content: str, message: str):
+        csv_path = tmp_path / "bad.csv"
+        csv_path.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            ImplicationOracle(csv_path)
+
     def test_missing_file_raises_clear_error(self, tmp_path: Path):
         """A missing CSV must raise FileNotFoundError with remediation hint."""
         with pytest.raises(FileNotFoundError, match="download|make"):
             ImplicationOracle(tmp_path / "nope.csv")
+
+
+class TestSha256Verification:
+    """SHA-256 checksum verification (#48).
+
+    The verification logic in ImplicationOracle existed but had no tests
+    pinning it: a complete revert of ``_verify_digest`` and the kwarg
+    handling passed the rest of the suite. These tests pin each leg.
+    """
+
+    def test_matching_digest_loads_successfully(self, oracle_csv: Path):
+        """Passing the correct digest as a kwarg must not falsely reject."""
+        digest = _sha256_of(oracle_csv)
+        oracle = ImplicationOracle(oracle_csv, expected_sha256=digest)
+        assert oracle.shape == (4, 4)
+
+    def test_matching_digest_uppercase_loads_successfully(self, oracle_csv: Path):
+        """Digest comparison must be case-insensitive."""
+        digest = _sha256_of(oracle_csv).upper()
+        oracle = ImplicationOracle(oracle_csv, expected_sha256=digest)
+        assert oracle.shape == (4, 4)
+
+    def test_mismatched_digest_raises_with_remediation_hint(self, oracle_csv: Path):
+        """A wrong digest must raise ValueError mentioning the fix path."""
+        wrong = "0" * 64
+        with pytest.raises(ValueError, match="checksum mismatch"):
+            ImplicationOracle(oracle_csv, expected_sha256=wrong)
+        # Remediation hint must be present so the user knows what to do.
+        try:
+            ImplicationOracle(oracle_csv, expected_sha256=wrong)
+        except ValueError as exc:
+            assert "make download-etp" in str(exc)
+
+    def test_sidecar_digest_auto_detected(self, oracle_csv: Path):
+        """``foo.csv.sha256`` next to ``foo.csv`` is loaded automatically."""
+        sidecar = oracle_csv.with_suffix(oracle_csv.suffix + ".sha256")
+        sidecar.write_text(f"{_sha256_of(oracle_csv)}  {oracle_csv.name}\n", encoding="utf-8")
+        # No expected_sha256 kwarg — sidecar must be picked up.
+        oracle = ImplicationOracle(oracle_csv)
+        assert oracle.shape == (4, 4)
+
+    def test_sidecar_with_wrong_digest_rejects_load(self, oracle_csv: Path):
+        """A sidecar containing a wrong digest must still cause rejection."""
+        sidecar = oracle_csv.with_suffix(oracle_csv.suffix + ".sha256")
+        sidecar.write_text(f"{'0' * 64}  {oracle_csv.name}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="checksum mismatch"):
+            ImplicationOracle(oracle_csv)
+
+    def test_blank_sidecar_rejected(self, oracle_csv: Path):
+        """A blank sidecar must not switch verification off."""
+        oracle_csv.with_suffix(".csv.sha256").write_text("\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="is empty"):
+            ImplicationOracle(oracle_csv)
+
+    def test_explicit_kwarg_overrides_sidecar(self, oracle_csv: Path):
+        """A wrong sidecar must be ignored when an explicit (correct) kwarg is supplied."""
+        sidecar = oracle_csv.with_suffix(oracle_csv.suffix + ".sha256")
+        sidecar.write_text(f"{'0' * 64}  {oracle_csv.name}\n", encoding="utf-8")
+        digest = _sha256_of(oracle_csv)
+        oracle = ImplicationOracle(oracle_csv, expected_sha256=digest)
+        assert oracle.shape == (4, 4)
+
+    def test_no_digest_loads_without_verification(self, oracle_csv: Path):
+        """Default behaviour without kwarg or sidecar must not break loading."""
+        oracle = ImplicationOracle(oracle_csv)
+        assert oracle.shape == (4, 4)

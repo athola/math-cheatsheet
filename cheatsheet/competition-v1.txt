@@ -60,20 +60,17 @@ STEP 5: CONSTANT OPERATION HYPOTHESIS
 If E1 forces all products to be equal (constant operation: a◇b = c for
 all a,b,c), then E1 implies any equation that holds in constant magmas.
 
-Equations forcing constant operation have the form where BOTH sides are
-◇-terms and the two sides share NO variables. Examples:
-  x◇y = z◇w, x◇x = y◇z, x◇y = y◇z, x◇y = z◇y (sometimes)
-
-Also: many 3+ variable equations with ◇ on both sides force either
-constant operation or come very close. These "strong" equations imply
-~1500+ other equations.
+This is certain when one side is a◇b with two DISTINCT variables and the
+other side is a ◇-term sharing NO variable with it. Examples:
+  x◇y = z◇w, x◇x = y◇z, x◇y = z◇(w◇u)
+NOT constant: x◇y = z◇y (right projection satisfies it), and
+x◇(y◇z) = (w◇u)◇v (on {0,1,2} let 2◇2=1 and all other products 0).
 
 If E1 forces constant operation, check if E2 holds when x◇y = c:
   - Any equation with ◇ on both sides: TRUE (both sides = c)
-  - x = x◇x: TRUE (x = c, but all elements are c, so x = c◇c = c)
+  - One side a bare variable, e.g. x = x◇x or x = x◇y: FALSE
+    (in C0 below, 1◇1 = 0). Only x = x is TRUE.
   - x◇y = y◇x (commutativity): TRUE (c = c)
-  - x = x◇y: might be TRUE or FALSE depending on E2 structure
-If unsure: VERDICT: TRUE (high probability for constant-operation E1)
 
 ═══════════════════════════════════════════════════════════════════════
 STEP 6: PROJECTION HYPOTHESIS
@@ -83,13 +80,15 @@ projection", or x◇y = y, "right projection"):
 
 Patterns: x = x◇y (left proj), x = y◇x (right proj), and deeper
 variants: x = x◇(y◇z), x = (y◇z)◇x, x = x◇(y◇(z◇w)), etc.
-These all force x◇y = x or x◇y = y.
+These force x◇y = x or x◇y = y when the other factor does not contain x
+and repeats no variable. x = x◇(y◇y) does not: XOR satisfies it.
 
 Projection magmas satisfy: associativity, idempotence (x◇x=x), but
 NOT commutativity (unless |M|=1).
 
-If E1 is a projection equation, E1 implies E2 when E2 holds in
-both left-projection and right-projection magmas.
+If E1 forces LEFT projection: TRUE exactly when both sides of E2 have the
+same leftmost variable. RIGHT projection: same rightmost variable.
+Example: x = x◇y implies x◇y = x◇z (leftmost is x on both sides).
 
 ═══════════════════════════════════════════════════════════════════════
 STEP 7: VARIABLE ANALYSIS

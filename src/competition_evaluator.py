@@ -12,24 +12,30 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
+from collections.abc import Iterable
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from decision_procedure import DecisionProcedure
 from etp_equations import ETPEquations
 from implication_oracle import ImplicationOracle
 from metrics_utils import update_confusion
 
+# Below this many equations, starting worker processes costs more than it saves.
+_PARALLEL_FROM: Final = 200
+
 
 @dataclass(frozen=True)
 class EvalResult:
     """Evaluation result with standard classification metrics.
 
-    Frozen (#43/I4) so consumer code cannot mutate metrics after a report is
-    produced. Prefer :meth:`from_counts` — the bare constructor requires every
-    derived metric (accuracy, precision, recall, f1, confusion_matrix) to be
-    supplied consistently, which is easy to get wrong (#43/S3).
+    Frozen so consumer code cannot mutate metrics after a report is
+    produced. Prefer :meth:`from_counts`: the bare constructor trusts the
+    caller to supply accuracy, precision, recall and f1 that agree.
     """
 
     accuracy: float
@@ -41,7 +47,6 @@ class EvalResult:
     tn: int
     fn: int
     total: int
-    confusion_matrix: dict
     elapsed_seconds: float
     phase_breakdown: dict[str, dict] | None = None
 
@@ -61,10 +66,6 @@ class EvalResult:
         precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
         recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
-        confusion_matrix = {
-            "predicted_true": {"actual_true": tp, "actual_false": fp},
-            "predicted_false": {"actual_true": fn, "actual_false": tn},
-        }
         return cls(
             accuracy=accuracy,
             precision=precision,
@@ -75,7 +76,6 @@ class EvalResult:
             tn=tn,
             fn=fn,
             total=total,
-            confusion_matrix=confusion_matrix,
             elapsed_seconds=elapsed_seconds,
             phase_breakdown=phase_breakdown,
         )
@@ -106,27 +106,17 @@ class EvalResult:
         return "\n".join(lines)
 
 
-@dataclass
-class ComparisonReport:
-    """Comparison of multiple evaluation runs."""
+# One hypothesis row: its counts, its counts per phase, and the seconds it took.
+RowScore = tuple[dict[str, int], dict[str, dict[str, int]], float]
 
-    results: list[tuple[str, EvalResult]]
-    best_version: str
 
-    def report(self) -> str:
-        """Format a human-readable comparison report."""
-        lines = [
-            "Version Comparison",
-            "=" * 60,
-        ]
-        for name, r in self.results:
-            lines.append(
-                f"  {name:20s}  acc={r.accuracy:.4f}  prec={r.precision:.4f}"
-                f"  rec={r.recall:.4f}  f1={r.f1:.4f}  ({r.elapsed_seconds:.1f}s)"
-            )
-        lines.append("")
-        lines.append(f"Best: {self.best_version}")
-        return "\n".join(lines)
+def _no_counts() -> dict[str, int]:
+    return {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
+
+
+def _add_counts(total: dict[str, int], counts: dict[str, int]) -> None:
+    for cell, n in counts.items():
+        total[cell] += n
 
 
 class CompetitionEvaluator:
@@ -137,45 +127,80 @@ class CompetitionEvaluator:
         self.oracle = ImplicationOracle(oracle_path)
         self.procedure = DecisionProcedure(self.equations, self.oracle)
 
-    def evaluate_full_matrix(self) -> EvalResult:
-        """Evaluate against the full implication matrix with phase breakdown."""
-        t0 = time.time()
+    def evaluate_matrix_with_categories(self) -> tuple[EvalResult, dict[str, EvalResult]]:
+        """Evaluate the full matrix once; return the overall and per-category results.
 
-        global_counts: dict[str, int] = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
+        Categories come from oracle.classify(): collapse, tautology, weak, mid, strong.
+
+        A large matrix is scored on all cores. The overall ``elapsed_seconds`` is
+        the time waited. Per category it is the sum of the time each hypothesis
+        row takes, so the categories can add up to more than the overall time.
+        """
+        start = time.time()
         phase_stats: dict[str, dict] = {}
+        category_counts: dict[str, dict[str, int]] = {}
+        category_elapsed: dict[str, float] = {}
 
-        for i, h_id in enumerate(self.oracle._eq_ids):
-            for j, t_id in enumerate(self.oracle._col_eq_ids):
-                actual = self.oracle.decode_truth(int(self.oracle._matrix[i, j]))
-                if actual is None:
-                    continue
-
-                result = self.procedure.predict(h_id, t_id)
-                predicted = result.prediction
-                phase = result.phase
-
-                update_confusion(global_counts, predicted, actual)
-
-                if phase not in phase_stats:
-                    phase_stats[phase] = {"tp": 0, "fp": 0, "tn": 0, "fn": 0, "total": 0}
-                ps = phase_stats[phase]
-                ps["total"] += 1
-                update_confusion(ps, predicted, actual)
+        for h_id, (counts, phases, elapsed) in zip(self.oracle._eq_ids, self._score_rows()):
+            cat = self.oracle.classify(h_id)
+            _add_counts(category_counts.setdefault(cat, _no_counts()), counts)
+            for phase, phase_counts in phases.items():
+                _add_counts(phase_stats.setdefault(phase, _no_counts()), phase_counts)
+            category_elapsed[cat] = category_elapsed.get(cat, 0.0) + elapsed
 
         # Compute per-phase accuracy
         for ps in phase_stats.values():
-            correct = ps["tp"] + ps["tn"]
-            ps["accuracy"] = correct / ps["total"] if ps["total"] > 0 else 0.0
+            ps["total"] = sum(ps.values())
+            ps["accuracy"] = (ps["tp"] + ps["tn"]) / ps["total"]
 
-        elapsed = time.time() - t0
-        return EvalResult.from_counts(
-            tp=global_counts["tp"],
-            fp=global_counts["fp"],
-            tn=global_counts["tn"],
-            fn=global_counts["fn"],
-            elapsed_seconds=elapsed,
+        categories = {
+            cat: EvalResult.from_counts(
+                tp=counts["tp"],
+                fp=counts["fp"],
+                tn=counts["tn"],
+                fn=counts["fn"],
+                elapsed_seconds=category_elapsed[cat],
+            )
+            for cat, counts in category_counts.items()
+        }
+        overall = EvalResult.from_counts(
+            tp=sum(c["tp"] for c in category_counts.values()),
+            fp=sum(c["fp"] for c in category_counts.values()),
+            tn=sum(c["tn"] for c in category_counts.values()),
+            fn=sum(c["fn"] for c in category_counts.values()),
+            elapsed_seconds=time.time() - start,
             phase_breakdown=phase_stats,
         )
+        return overall, categories
+
+    def _score_rows(self) -> Iterable[RowScore]:
+        """Score every hypothesis row in order, on all cores when there are many."""
+        rows = range(len(self.oracle._eq_ids))
+        if len(rows) < _PARALLEL_FROM:
+            yield from map(self._score_row, rows)
+            return
+
+        self.procedure._provable  # Computed once here instead of once in every worker.
+        with ProcessPoolExecutor(
+            max_workers=os.cpu_count(), initializer=_worker_init, initargs=(self,)
+        ) as pool:
+            yield from pool.map(_worker_row, rows, chunksize=8)
+
+    def _score_row(self, row: int) -> RowScore:
+        counts = _no_counts()
+        phases: dict[str, dict[str, int]] = {}
+        h_id = self.oracle._eq_ids[row]
+        start = time.time()
+        for col, t_id in enumerate(self.oracle._col_eq_ids):
+            actual = self.oracle.decode_truth(int(self.oracle._matrix[row, col]))
+            if actual is None:
+                continue
+            result = self.procedure.predict(h_id, t_id)
+            update_confusion(counts, result.prediction, actual)
+            update_confusion(
+                phases.setdefault(result.phase, _no_counts()), result.prediction, actual
+            )
+        return counts, phases, time.time() - start
 
     def evaluate_competition_problems(self, problems_path: str) -> EvalResult:
         """Evaluate against a JSONL or JSON competition problem file.
@@ -206,81 +231,67 @@ class CompetitionEvaluator:
             elapsed_seconds=elapsed,
         )
 
-    def evaluate_by_category(self) -> dict[str, EvalResult]:
-        """Evaluate full matrix, broken down by hypothesis equation category.
 
-        Categories come from oracle.classify(): collapse, tautology, weak, mid, strong.
+def _worker_init(evaluator: CompetitionEvaluator) -> None:
+    global _worker_evaluator
+    _worker_evaluator = evaluator
 
-        Per-category ``elapsed_seconds`` is measured directly by summing the
-        wall-clock span each hypothesis row takes, so categories of different
-        sizes surface their real cost rather than an average.
-        """
-        category_counts: dict[str, dict[str, int]] = {}
-        category_elapsed: dict[str, float] = {}
 
-        for i, h_id in enumerate(self.oracle._eq_ids):
-            cat = self.oracle.classify(h_id)
+_worker_evaluator: CompetitionEvaluator
 
-            if cat not in category_counts:
-                category_counts[cat] = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
-                category_elapsed[cat] = 0.0
 
-            row_start = time.time()
-            for j, t_id in enumerate(self.oracle._col_eq_ids):
-                actual = self.oracle.decode_truth(int(self.oracle._matrix[i, j]))
-                if actual is None:
-                    continue
-
-                predicted = self.procedure.predict_bool(h_id, t_id)
-                update_confusion(category_counts[cat], predicted, actual)
-            category_elapsed[cat] += time.time() - row_start
-
-        results: dict[str, EvalResult] = {}
-        for cat, counts in category_counts.items():
-            results[cat] = EvalResult.from_counts(
-                tp=counts["tp"],
-                fp=counts["fp"],
-                tn=counts["tn"],
-                fn=counts["fn"],
-                elapsed_seconds=category_elapsed[cat],
-            )
-        return results
-
-    @staticmethod
-    def compare_versions(
-        labeled_results: list[tuple[str, EvalResult]],
-    ) -> ComparisonReport:
-        """Compare multiple evaluation results and identify the best."""
-        if not labeled_results:
-            raise ValueError("Need at least one result to compare")
-
-        best_name = max(labeled_results, key=lambda x: x[1].accuracy)[0]
-        return ComparisonReport(results=labeled_results, best_version=best_name)
+def _worker_row(row: int) -> RowScore:
+    return _worker_evaluator._score_row(row)
 
 
 def _load_problems(path: Path) -> list[dict]:
-    """Load problems from JSONL or JSON format, normalizing field names."""
+    """Load problems from JSONL, a JSON array or an object with a "problems" list."""
     content = path.read_text(encoding="utf-8").strip()
 
-    # Try JSON array first
-    if content.startswith("["):
-        raw = json.loads(content)
+    try:
+        document = json.loads(content)
+    except json.JSONDecodeError:
+        document = None  # several documents, so JSONL
+
+    if isinstance(document, list):
+        raw = document
+    elif isinstance(document, dict) and "problems" in document:
+        raw = document["problems"]
     else:
         # JSONL: one JSON object per line
         raw = []
         for line in content.splitlines():
             line = line.strip()
             if line:
-                raw.append(json.loads(line))
+                try:
+                    raw.append(json.loads(line))
+                except json.JSONDecodeError as exc:
+                    raise ValueError(
+                        f"{path} is not a problem file; it contains {line[:80]!r}"
+                    ) from exc
 
-    # Normalize field names
+    # Normalize field names, validating each record. A missing id would reach the
+    # procedure as ``None`` and predict TRUE through the ``None == None``
+    # self-implication check, and a string answer such as "FALSE" is truthy.
     problems = []
-    for obj in raw:
+    for idx, obj in enumerate(raw):
         prob: dict = {}
         h = obj.get("hypothesis_id")
         prob["hypothesis_id"] = h if h is not None else obj.get("equation_1_id")
         t = obj.get("target_id")
         prob["target_id"] = t if t is not None else obj.get("equation_2_id")
+        if prob["hypothesis_id"] is None or prob["target_id"] is None:
+            raise ValueError(
+                f"Problem record {idx} is missing hypothesis/target id "
+                f"(need hypothesis_id/equation_1_id and target_id/equation_2_id): {obj!r}"
+            )
+        for key in ("hypothesis_id", "target_id"):
+            if type(prob[key]) is not int:
+                raise ValueError(f"Problem record {idx} has a non-integer {key}: {obj!r}")
+        if "answer" not in obj:
+            raise ValueError(f"Problem record {idx} is missing 'answer': {obj!r}")
+        if not isinstance(obj["answer"], bool):
+            raise ValueError(f"Problem record {idx} has a non-boolean 'answer': {obj!r}")
         prob["answer"] = obj["answer"]
         problems.append(prob)
     return problems
@@ -293,7 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=["full", "competition", "compare"],
+        choices=["full", "competition"],
         default="full",
         help="Evaluation mode (default: full)",
     )
@@ -326,12 +337,11 @@ def main():
 
     if args.mode == "full":
         print("\nEvaluating full matrix...")
-        result = evaluator.evaluate_full_matrix()
+        result, categories = evaluator.evaluate_matrix_with_categories()
         print(result.report())
 
         print("\n\nCategory breakdown:")
         print("=" * 60)
-        categories = evaluator.evaluate_by_category()
         for cat, cat_result in sorted(categories.items()):
             print(
                 f"  {cat:12s}  n={cat_result.total:>8,}  "
@@ -342,27 +352,22 @@ def main():
 
     elif args.mode == "competition":
         if not args.problems:
-            # Try default paths
-            default_paths = [
-                "research/data/etp/competition/normal.jsonl",
-                "research/data/etp/competition/hard.jsonl",
-                "research/data/etp/competition/synthetic_problems.json",
-            ]
-            for p in default_paths:
-                if Path(p).exists():
-                    print(f"\nEvaluating: {p}")
-                    result = evaluator.evaluate_competition_problems(p)
-                    print(result.report())
-                    print()
+            folder = Path("research/data/etp/competition")
+            names = ("normal.jsonl", "hard.jsonl", "synthetic_problems.json")
+            scored = 0
+            for path in (folder / name for name in names if (folder / name).exists()):
+                print(f"\nEvaluating: {path}")
+                try:
+                    print(evaluator.evaluate_competition_problems(str(path)).report())
+                    scored += 1
+                except ValueError as exc:
+                    print(f"Skipped: {exc}")
+                print()
+            if not scored:
+                raise SystemExit(f"No usable problem files in {folder}; use --problems")
         else:
             result = evaluator.evaluate_competition_problems(args.problems)
             print(result.report())
-
-    elif args.mode == "compare":
-        print("\nRunning full matrix evaluation for comparison...")
-        result = evaluator.evaluate_full_matrix()
-        report = CompetitionEvaluator.compare_versions([("current", result)])
-        print(report.report())
 
 
 if __name__ == "__main__":

@@ -1,3 +1,6 @@
+# Without commit-msg here, `pre-commit install` skips the no-ai-attribution hook.
+default_install_hook_types: [pre-commit, commit-msg]
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -13,39 +16,39 @@ repos:
       - id: check-toml
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.6
+    rev: v0.17.8
     hooks:
-      - id: ruff
+      - id: ruff-check
         args: [--fix, --exit-non-zero-on-fix]
-        files: ^(src|tests|tla/python|experiments)/
+        files: ^(src|tests|scripts|tla/python|experiments)/
       - id: ruff-format
-        files: ^(src|tests|tla/python|experiments)/
+        files: ^(src|tests|scripts|tla/python|experiments)/
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.18.2
+    rev: v2.5.0
     hooks:
       - id: mypy
         args: [--ignore-missing-imports, --config-file=pyproject.toml, src/]
         files: ^src/
         pass_filenames: false
-        additional_dependencies: [pandas-stubs, numpy]
+        additional_dependencies: [numpy]
 
   - repo: local
     hooks:
       - id: pytest-check
         name: pytest (collect + fast suite)
-        entry: bash -c 'PYTHONPATH=src:tla/python venv/bin/python -m pytest tests/ -x -q --tb=short -m "not cross_language and not slow" 2>&1 | tail -5'
+        # pipefail: without it the hook reports tail's exit status, always 0.
+        entry: bash -o pipefail -c 'PYTHONPATH=src:tla/python venv/bin/python -m pytest tests/ -x -q --tb=short -m "not cross_language and not slow" 2>&1 | tail -5'
         language: system
         pass_filenames: false
         always_run: true
 
       - id: rust-test
         name: cargo test (Rust)
-        entry: bash -c 'cd rust && cargo test --release --quiet 2>&1 | tail -3'
+        entry: bash -o pipefail -c 'cd rust && cargo test --release --quiet 2>&1 | tail -3'
         language: system
         pass_filenames: false
         files: ^rust/
-        types: [rust]
 
       - id: cheatsheet-size
         name: cheatsheet size limit (10KB)

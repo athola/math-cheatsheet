@@ -38,9 +38,10 @@ impl Magma {
             }
             for &v in row {
                 if v >= size {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        format!("Table entry {} out of range [0, {})", v, size),
-                    ));
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "Table entry {} out of range [0, {})",
+                        v, size
+                    )));
                 }
             }
             table.extend_from_slice(row);
@@ -51,76 +52,32 @@ impl Magma {
     /// Get op(a, b).
     fn op(&self, a: u8, b: u8) -> PyResult<u8> {
         if a >= self.size || b >= self.size {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                format!("Indices ({}, {}) out of range for magma of size {}", a, b, self.size)
-            ));
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Indices ({}, {}) out of range for magma of size {}",
+                a, b, self.size
+            )));
         }
         Ok(self.table[a as usize * self.size as usize + b as usize])
     }
 
     /// Check associativity: (a*b)*c == a*(b*c) for all a,b,c.
     fn is_associative(&self) -> bool {
-        let n = self.size as usize;
-        let t = &self.table;
-        for a in 0..n {
-            for b in 0..n {
-                let ab = t[a * n + b] as usize;
-                for c in 0..n {
-                    let lhs = t[ab * n + c];
-                    let bc = t[b * n + c] as usize;
-                    let rhs = t[a * n + bc];
-                    if lhs != rhs {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
+        is_assoc_raw(&self.table, self.size as usize)
     }
 
     /// Check commutativity: a*b == b*a for all a,b.
     fn is_commutative(&self) -> bool {
-        let n = self.size as usize;
-        let t = &self.table;
-        for a in 0..n {
-            for b in (a + 1)..n {
-                if t[a * n + b] != t[b * n + a] {
-                    return false;
-                }
-            }
-        }
-        true
+        is_comm_raw(&self.table, self.size as usize)
     }
 
     /// Find identity element, or return None.
     fn has_identity(&self) -> Option<u8> {
-        let n = self.size as usize;
-        let t = &self.table;
-        for e in 0..n {
-            let mut is_id = true;
-            for a in 0..n {
-                if t[e * n + a] != a as u8 || t[a * n + e] != a as u8 {
-                    is_id = false;
-                    break;
-                }
-            }
-            if is_id {
-                return Some(e as u8);
-            }
-        }
-        None
+        identity_raw(&self.table, self.size as usize)
     }
 
     /// Check idempotency: a*a == a for all a.
     fn is_idempotent(&self) -> bool {
-        let n = self.size as usize;
-        let t = &self.table;
-        for a in 0..n {
-            if t[a * n + a] != a as u8 {
-                return false;
-            }
-        }
-        true
+        is_idemp_raw(&self.table, self.size as usize)
     }
 
     /// Return the Cayley table as nested Python lists of ints.
@@ -167,23 +124,47 @@ impl Magma {
         result
     }
 
-    /// Convert to TLA+ representation.
+    /// Convert to a TLA+ function on pairs, e.g. `(<<0, 0>> :> 0 @@ <<0, 1>> :> 1)`.
+    ///
+    /// `:>` and `@@` come from the standard TLC module, so a module that embeds
+    /// this must `EXTENDS TLC`.
     fn to_tla(&self) -> String {
         let n = self.size as usize;
         let mut parts = Vec::new();
         for a in 0..n {
             for b in 0..n {
-                parts.push(format!(
-                    "<<{a}, {b}>> |-> {}",
-                    self.table[a * n + b]
-                ));
+                parts.push(format!("<<{a}, {b}>> :> {}", self.table[a * n + b]));
             }
         }
-        format!("[{}]", parts.join(", "))
+        format!("({})", parts.join(" @@ "))
     }
 
     fn __repr__(&self) -> String {
         format!("Magma(size={})", self.size)
+    }
+}
+
+/// Number of binary operations on a `size`-element carrier: size^(size²).
+///
+/// Checked, because plain `pow` wraps silently in release mode. The error is a
+/// plain `String` so that unit tests can call this without linking libpython.
+fn magma_count(size: u8) -> Result<u64, String> {
+    let cells = u32::from(size) * u32::from(size);
+    u64::from(size)
+        .checked_pow(cells)
+        .ok_or_else(|| format!("Magma enumeration overflows u64 for size {size}"))
+}
+
+/// Write the `index`-th Cayley table of size `n` into `table`.
+///
+/// Reads `index` as a base-`n` number, least significant digit in cell 0, so
+/// 0..magma_count(n) visits every operation exactly once.
+fn decode_table(index: u64, n: usize, table: &mut [u8]) {
+    let base = n as u64;
+    let mut rest = index;
+    for entry in table.iter_mut() {
+        *entry = (rest % base) as u8;
+        rest /= base;
     }
 }
 
@@ -204,19 +185,14 @@ fn generate_all_magmas(size: u8) -> PyResult<Vec<Magma>> {
         )));
     }
     let n = size as usize;
-    let n64 = n as u64;
     let cells = n * n;
-    let total: u64 = n64.pow(cells as u32);
+    let total = magma_count(size).map_err(pyo3::exceptions::PyValueError::new_err)?;
 
     let mut magmas = Vec::with_capacity(total as usize);
 
     for i in 0..total {
         let mut table = vec![0u8; cells];
-        let mut temp = i;
-        for cell in 0..cells {
-            table[cell] = (temp % n64) as u8;
-            temp /= n64;
-        }
+        decode_table(i, n, &mut table);
         magmas.push(Magma { size, table });
     }
 
@@ -225,10 +201,9 @@ fn generate_all_magmas(size: u8) -> PyResult<Vec<Magma>> {
 
 /// Count magmas matching each property combination (no Python object overhead per magma).
 ///
-/// Returns a dict: {"total", "associative", "commutative", "has_identity", "idempotent",
-///                   "assoc_and_comm", "monoid"}.
+/// Returns a `PropertyCounts` object with one field per property.
 #[pyfunction]
-fn count_properties(size: u8) -> PyResult<PropertyCounts> {
+fn count_properties(py: Python<'_>, size: u8) -> PyResult<PropertyCounts> {
     if size == 0 {
         return Err(pyo3::exceptions::PyValueError::new_err(
             "Magma size must be at least 1",
@@ -240,9 +215,8 @@ fn count_properties(size: u8) -> PyResult<PropertyCounts> {
         )));
     }
     let n = size as usize;
-    let n64 = n as u64;
     let cells = n * n;
-    let total: u64 = n64.pow(cells as u32);
+    let total = magma_count(size).map_err(pyo3::exceptions::PyValueError::new_err)?;
 
     let mut counts = PropertyCounts {
         total,
@@ -252,16 +226,18 @@ fn count_properties(size: u8) -> PyResult<PropertyCounts> {
         idempotent: 0,
         assoc_and_comm: 0,
         monoid: 0,
+        group: 0,
     };
 
     // Reuse a single table allocation across all iterations
     let mut table = vec![0u8; cells];
     for i in 0..total {
-        let mut temp = i;
-        for cell in 0..cells {
-            table[cell] = (temp % n64) as u8;
-            temp /= n64;
+        // Allow Ctrl-C to interrupt long-running loops
+        if i % 1_000_000 == 0 {
+            py.check_signals()?;
         }
+
+        decode_table(i, n, &mut table);
 
         let assoc = is_assoc_raw(&table, n);
         let comm = is_comm_raw(&table, n);
@@ -285,6 +261,9 @@ fn count_properties(size: u8) -> PyResult<PropertyCounts> {
         }
         if assoc && has_id {
             counts.monoid += 1;
+            if has_inverses_raw(&table, n) {
+                counts.group += 1;
+            }
         }
     }
 
@@ -299,6 +278,7 @@ fn count_properties(size: u8) -> PyResult<PropertyCounts> {
 #[pyfunction]
 #[pyo3(signature = (premise, conclusion, max_size=3, limit=100))]
 fn find_counterexamples(
+    py: Python<'_>,
     premise: &str,
     conclusion: &str,
     max_size: u8,
@@ -314,9 +294,8 @@ fn find_counterexamples(
             break;
         }
         let n = size as usize;
-        let n64 = n as u64;
         let cells = n * n;
-        let total: u64 = n64.pow(cells as u32);
+        let total = magma_count(size).map_err(pyo3::exceptions::PyValueError::new_err)?;
 
         let mut table = vec![0u8; cells];
         for i in 0..total {
@@ -324,14 +303,18 @@ fn find_counterexamples(
                 return Ok(results);
             }
 
-            let mut temp = i;
-            for cell in 0..cells {
-                table[cell] = (temp % n64) as u8;
-                temp /= n64;
+            // Allow Ctrl-C to interrupt long-running loops
+            if i % 1_000_000 == 0 {
+                py.check_signals()?;
             }
 
+            decode_table(i, n, &mut table);
+
             if check_premise(&table, n) && !check_conclusion(&table, n) {
-                results.push(Magma { size, table: table.clone() });
+                results.push(Magma {
+                    size,
+                    table: table.clone(),
+                });
             }
         }
     }
@@ -366,20 +349,21 @@ fn is_comm_raw(t: &[u8], n: usize) -> bool {
     true
 }
 
+/// The two-sided identity element, if there is one.
+fn identity_raw(t: &[u8], n: usize) -> Option<u8> {
+    (0..n)
+        .find(|&e| (0..n).all(|a| t[e * n + a] == a as u8 && t[a * n + e] == a as u8))
+        .map(|e| e as u8)
+}
+
 fn has_identity_raw(t: &[u8], n: usize) -> bool {
-    for e in 0..n {
-        let mut is_id = true;
-        for a in 0..n {
-            if t[e * n + a] != a as u8 || t[a * n + e] != a as u8 {
-                is_id = false;
-                break;
-            }
-        }
-        if is_id {
-            return true;
-        }
-    }
-    false
+    identity_raw(t, n).is_some()
+}
+
+/// True when there is an identity e and every a has some b with a*b = b*a = e.
+fn has_inverses_raw(t: &[u8], n: usize) -> bool {
+    identity_raw(t, n)
+        .is_some_and(|e| (0..n).all(|a| (0..n).any(|b| t[a * n + b] == e && t[b * n + a] == e)))
 }
 
 fn is_idemp_raw(t: &[u8], n: usize) -> bool {
@@ -421,6 +405,8 @@ struct PropertyCounts {
     assoc_and_comm: u64,
     #[pyo3(get)]
     monoid: u64,
+    #[pyo3(get)]
+    group: u64,
 }
 
 #[pymethods]
@@ -452,9 +438,8 @@ fn count_properties_parallel(py: Python<'_>, size: u8) -> PyResult<PropertyCount
         )));
     }
     let n = size as usize;
-    let n64 = n as u64;
     let cells = n * n;
-    let total: u64 = n64.pow(cells as u32);
+    let total = magma_count(size).map_err(pyo3::exceptions::PyValueError::new_err)?;
 
     let a_assoc = AtomicU64::new(0);
     let a_comm = AtomicU64::new(0);
@@ -462,16 +447,13 @@ fn count_properties_parallel(py: Python<'_>, size: u8) -> PyResult<PropertyCount
     let a_idemp = AtomicU64::new(0);
     let a_ac = AtomicU64::new(0);
     let a_monoid = AtomicU64::new(0);
+    let a_group = AtomicU64::new(0);
 
-    py.allow_threads(|| {
+    py.detach(|| {
         (0..total).into_par_iter().for_each_init(
             || vec![0u8; cells],
             |table, i| {
-                let mut temp = i;
-                for cell in 0..cells {
-                    table[cell] = (temp % n64) as u8;
-                    temp /= n64;
-                }
+                decode_table(i, n, table);
 
                 let assoc = is_assoc_raw(table, n);
                 let comm = is_comm_raw(table, n);
@@ -495,6 +477,9 @@ fn count_properties_parallel(py: Python<'_>, size: u8) -> PyResult<PropertyCount
                 }
                 if assoc && has_id {
                     a_monoid.fetch_add(1, Ordering::Relaxed);
+                    if has_inverses_raw(table, n) {
+                        a_group.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             },
         );
@@ -508,6 +493,7 @@ fn count_properties_parallel(py: Python<'_>, size: u8) -> PyResult<PropertyCount
         idempotent: a_idemp.load(Ordering::Relaxed),
         assoc_and_comm: a_ac.load(Ordering::Relaxed),
         monoid: a_monoid.load(Ordering::Relaxed),
+        group: a_group.load(Ordering::Relaxed),
     })
 }
 
@@ -529,36 +515,67 @@ enum Term {
 }
 
 impl Term {
-    fn compute(&self, table: &[u8], n: usize, vars: &std::collections::HashMap<String, u8>) -> u8 {
+    /// Evaluate the term against a Cayley table.
+    ///
+    /// Returns `Err` instead of panicking when a variable is absent from `vars`
+    /// or a literal exceeds the magma size. After both checks pass, the index
+    /// `table[lv*n+rv]` is in bounds, because table values are always in `[0, n)`.
+    fn compute(
+        &self,
+        table: &[u8],
+        n: usize,
+        vars: &std::collections::HashMap<String, u8>,
+    ) -> Result<u8, String> {
         match self {
-            Term::Var(name) => *vars.get(name).unwrap_or_else(|| {
-                panic!(
+            Term::Var(name) => vars.get(name).copied().ok_or_else(|| {
+                format!(
                     "Variable '{}' not in assignment — list all term variables in the 'variables' parameter",
                     name
                 )
             }),
             Term::Lit(v) => {
-                assert!(
-                    (*v as usize) < n,
-                    "Literal {} out of range for magma of size {}",
-                    v,
-                    n
-                );
-                *v
+                if (*v as usize) < n {
+                    Ok(*v)
+                } else {
+                    Err(format!(
+                        "Literal {} out of range for magma of size {}",
+                        v, n
+                    ))
+                }
             }
             Term::Op(l, r) => {
-                let lv = l.compute(table, n, vars) as usize;
-                let rv = r.compute(table, n, vars) as usize;
-                table[lv * n + rv]
+                let lv = l.compute(table, n, vars)? as usize;
+                let rv = r.compute(table, n, vars)? as usize;
+                // Both lv and rv are in [0, n); table has n*n entries — in-bounds.
+                Ok(table[lv * n + rv])
             }
         }
     }
 }
 
-/// Parse a term from a Python nested list.
+/// Maximum nesting depth accepted by `parse_term`.
+///
+/// Prevents deep Python lists from overflowing the Rust call stack.
+const MAX_TERM_DEPTH: usize = 256;
+
+/// Public entry point — delegates to the depth-tracked helper.
+fn parse_term(obj: &Bound<'_, pyo3::types::PyAny>) -> PyResult<Term> {
+    parse_term_depth(obj, 0)
+}
+
+/// Parse a term from a Python nested list, tracking recursion depth.
+///
+/// Returns `PyValueError` instead of overflowing the stack when the
+/// caller passes arbitrarily deep nested lists.
 ///
 /// Format: ["*", left, right] | ["x"] | ["0"]
-fn parse_term(obj: &Bound<'_, pyo3::types::PyAny>) -> PyResult<Term> {
+fn parse_term_depth(obj: &Bound<'_, pyo3::types::PyAny>, depth: usize) -> PyResult<Term> {
+    if depth >= MAX_TERM_DEPTH {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "Term nesting exceeds maximum depth of {}",
+            MAX_TERM_DEPTH
+        )));
+    }
     let list: Vec<Bound<'_, pyo3::types::PyAny>> = obj.extract()?;
     if list.is_empty() {
         return Err(pyo3::exceptions::PyValueError::new_err("Empty term"));
@@ -570,8 +587,8 @@ fn parse_term(obj: &Bound<'_, pyo3::types::PyAny>) -> PyResult<Term> {
                 "Op term must be [\"*\", left, right]",
             ));
         }
-        let left = parse_term(&list[1])?;
-        let right = parse_term(&list[2])?;
+        let left = parse_term_depth(&list[1], depth + 1)?;
+        let right = parse_term_depth(&list[2], depth + 1)?;
         Ok(Term::Op(Box::new(left), Box::new(right)))
     } else if tag.len() == 1 && tag.chars().next().unwrap().is_ascii_lowercase() {
         Ok(Term::Var(tag))
@@ -600,14 +617,18 @@ fn check_equation(
     let rhs_term = parse_term(rhs)?;
     let n = magma.size as usize;
 
-    Ok(check_eq_all_assignments(
-        &magma.table,
-        n,
-        &lhs_term,
-        &rhs_term,
-        &variables,
-    ))
+    check_eq_all_assignments(&magma.table, n, &lhs_term, &rhs_term, &variables)
+        .map_err(pyo3::exceptions::PyValueError::new_err)
 }
+
+/// Maximum number of quantified variables accepted per equation.
+///
+/// check_eq_recurse recurses once per variable, so an unbounded
+/// caller-supplied list overflows the native stack — a process abort
+/// pyo3 cannot convert to an exception (unlike an ordinary panic).
+/// Real equations use a handful of variables; 16 already allows a
+/// 4^16 ≈ 4.3e9-assignment sweep at the size-4 cap.
+const MAX_VARIABLES: usize = 16;
 
 fn check_eq_all_assignments(
     table: &[u8],
@@ -615,7 +636,14 @@ fn check_eq_all_assignments(
     lhs: &Term,
     rhs: &Term,
     variables: &[String],
-) -> bool {
+) -> Result<bool, String> {
+    if variables.len() > MAX_VARIABLES {
+        return Err(format!(
+            "Too many variables: {} exceeds maximum of {}",
+            variables.len(),
+            MAX_VARIABLES
+        ));
+    }
     let mut assignment = std::collections::HashMap::new();
     check_eq_recurse(table, n, lhs, rhs, variables, 0, &mut assignment)
 }
@@ -628,17 +656,19 @@ fn check_eq_recurse(
     variables: &[String],
     depth: usize,
     assignment: &mut std::collections::HashMap<String, u8>,
-) -> bool {
+) -> Result<bool, String> {
     if depth == variables.len() {
-        return lhs.compute(table, n, assignment) == rhs.compute(table, n, assignment);
+        let l = lhs.compute(table, n, assignment)?;
+        let r = rhs.compute(table, n, assignment)?;
+        return Ok(l == r);
     }
     for val in 0..n as u8 {
         assignment.insert(variables[depth].clone(), val);
-        if !check_eq_recurse(table, n, lhs, rhs, variables, depth + 1, assignment) {
-            return false;
+        if !check_eq_recurse(table, n, lhs, rhs, variables, depth + 1, assignment)? {
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
 /// Search for a counterexample magma: one where equation `premise` holds
@@ -648,6 +678,7 @@ fn check_eq_recurse(
 /// Returns the first counterexample Magma found, or None.
 #[pyfunction]
 #[pyo3(signature = (premise_lhs, premise_rhs, premise_vars, conclusion_lhs, conclusion_rhs, conclusion_vars, max_size=3))]
+#[allow(clippy::too_many_arguments)]
 fn search_equation_counterexample(
     py: Python<'_>,
     premise_lhs: &Bound<'_, pyo3::types::PyAny>,
@@ -665,9 +696,8 @@ fn search_equation_counterexample(
 
     for size in 2..=max_size.min(4) {
         let n = size as usize;
-        let n64 = n as u64;
         let cells = n * n;
-        let total: u64 = n64.pow(cells as u32);
+        let total = magma_count(size).map_err(pyo3::exceptions::PyValueError::new_err)?;
 
         let mut table = vec![0u8; cells];
         for i in 0..total {
@@ -676,17 +706,14 @@ fn search_equation_counterexample(
                 py.check_signals()?;
             }
 
-            let mut temp = i;
-            for cell in 0..cells {
-                table[cell] = (temp % n64) as u8;
-                temp /= n64;
-            }
+            decode_table(i, n, &mut table);
 
-            let premise_holds =
-                check_eq_all_assignments(&table, n, &p_lhs, &p_rhs, &premise_vars);
+            let premise_holds = check_eq_all_assignments(&table, n, &p_lhs, &p_rhs, &premise_vars)
+                .map_err(pyo3::exceptions::PyValueError::new_err)?;
             if premise_holds {
                 let conclusion_holds =
-                    check_eq_all_assignments(&table, n, &c_lhs, &c_rhs, &conclusion_vars);
+                    check_eq_all_assignments(&table, n, &c_lhs, &c_rhs, &conclusion_vars)
+                        .map_err(pyo3::exceptions::PyValueError::new_err)?;
                 if !conclusion_holds {
                     return Ok(Some(Magma { size, table }));
                 }
@@ -707,6 +734,7 @@ fn search_equation_counterexample(
 #[pyfunction]
 #[pyo3(signature = (required, forbidden, max_size=3, limit=100))]
 fn filter_magmas(
+    py: Python<'_>,
     required: Vec<String>,
     forbidden: Vec<String>,
     max_size: u8,
@@ -725,9 +753,8 @@ fn filter_magmas(
 
     for size in 2..=max_size.min(4) {
         let n = size as usize;
-        let n64 = n as u64;
         let cells = n * n;
-        let total: u64 = n64.pow(cells as u32);
+        let total = magma_count(size).map_err(pyo3::exceptions::PyValueError::new_err)?;
 
         let mut table = vec![0u8; cells];
         for i in 0..total {
@@ -735,11 +762,12 @@ fn filter_magmas(
                 return Ok(results);
             }
 
-            let mut temp = i;
-            for cell in 0..cells {
-                table[cell] = (temp % n64) as u8;
-                temp /= n64;
+            // Allow Ctrl-C to interrupt long-running loops
+            if i % 1_000_000 == 0 {
+                py.check_signals()?;
             }
+
+            decode_table(i, n, &mut table);
 
             let all_req = req_checks.iter().all(|check| check(&table, n));
             if !all_req {
@@ -747,7 +775,10 @@ fn filter_magmas(
             }
             let no_forb = forb_checks.iter().all(|check| !check(&table, n));
             if no_forb {
-                results.push(Magma { size, table: table.clone() });
+                results.push(Magma {
+                    size,
+                    table: table.clone(),
+                });
             }
         }
     }
@@ -800,88 +831,6 @@ mod tests {
     /// Generate a size-3 Cayley table (9 entries, each in {0, 1, 2}).
     fn arb_table_3() -> impl Strategy<Value = Vec<u8>> {
         arb_table(3)
-    }
-
-    // ── Feature: Closure invariant ─────────────────────────────
-    // Given: ANY valid Cayley table
-    // Then: op(a, b) ∈ {0, ..., n-1}
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
-
-        #[test]
-        fn closure_size_2(table in arb_table_2()) {
-            let n = 2usize;
-            for a in 0..n {
-                for b in 0..n {
-                    let result = table[a * n + b];
-                    prop_assert!(result < n as u8,
-                        "op({}, {}) = {} >= size {}", a, b, result, n);
-                }
-            }
-        }
-
-        #[test]
-        fn closure_size_3(table in arb_table_3()) {
-            let n = 3usize;
-            for a in 0..n {
-                for b in 0..n {
-                    let result = table[a * n + b];
-                    prop_assert!(result < n as u8,
-                        "op({}, {}) = {} >= size {}", a, b, result, n);
-                }
-            }
-        }
-    }
-
-    // ── Feature: Raw checker ↔ Magma method agreement ──────────
-    // Given: ANY Cayley table
-    // Then: Raw function and Magma method return the same result
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
-
-        #[test]
-        fn raw_vs_struct_associativity_2(table in arb_table_2()) {
-            let n = 2usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_assoc_raw(&table, n), m.is_associative());
-        }
-
-        #[test]
-        fn raw_vs_struct_commutativity_2(table in arb_table_2()) {
-            let n = 2usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_comm_raw(&table, n), m.is_commutative());
-        }
-
-        #[test]
-        fn raw_vs_struct_identity_2(table in arb_table_2()) {
-            let n = 2usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(has_identity_raw(&table, n), m.has_identity().is_some());
-        }
-
-        #[test]
-        fn raw_vs_struct_idempotent_2(table in arb_table_2()) {
-            let n = 2usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_idemp_raw(&table, n), m.is_idempotent());
-        }
-
-        #[test]
-        fn raw_vs_struct_associativity_3(table in arb_table_3()) {
-            let n = 3usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_assoc_raw(&table, n), m.is_associative());
-        }
-
-        #[test]
-        fn raw_vs_struct_commutativity_3(table in arb_table_3()) {
-            let n = 3usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_comm_raw(&table, n), m.is_commutative());
-        }
     }
 
     // ── Feature: Commutativity ↔ table symmetry ────────────────
@@ -965,48 +914,15 @@ mod tests {
         #[test]
         fn identity_unique_3(table in arb_table_3()) {
             let n = 3usize;
-            let mut count = 0u8;
-            for e in 0..n {
-                let is_id = (0..n).all(|a|
+            let identities: Vec<u8> = (0..n)
+                .filter(|&e| (0..n).all(|a|
                     table[e * n + a] == a as u8 && table[a * n + e] == a as u8
-                );
-                if is_id {
-                    count += 1;
-                }
-            }
-            prop_assert!(count <= 1, "Found {} identities", count);
+                ))
+                .map(|e| e as u8)
+                .collect();
+            prop_assert!(identities.len() <= 1, "Multiple identities: {:?}", identities);
+            prop_assert_eq!(identity_raw(&table, n), identities.first().copied());
         }
-    }
-
-    // ── Feature: Exhaustive enumeration count ──────────────────
-    // Given: n ∈ {1, 2, 3}
-    // Then: Total magmas = n^(n²)
-
-    #[test]
-    fn exhaustive_size_1_count() {
-        // 1^1 = 1
-        let n = 1usize;
-        let cells = n * n;
-        let total: u64 = (n as u64).pow(cells as u32);
-        assert_eq!(total, 1);
-    }
-
-    #[test]
-    fn exhaustive_size_2_count() {
-        // 2^4 = 16
-        let n = 2usize;
-        let cells = n * n;
-        let total: u64 = (n as u64).pow(cells as u32);
-        assert_eq!(total, 16);
-    }
-
-    #[test]
-    fn exhaustive_size_3_count() {
-        // 3^9 = 19683
-        let n = 3usize;
-        let cells = n * n;
-        let total: u64 = (n as u64).pow(cells as u32);
-        assert_eq!(total, 19683);
     }
 
     // ── Feature: Exhaustive size-2 property census ─────────────
@@ -1026,15 +942,19 @@ mod tests {
 
         for i in 0..total {
             let mut table = vec![0u8; cells];
-            let mut temp = i;
-            for cell in 0..cells {
-                table[cell] = (temp % n as u64) as u8;
-                temp /= n as u64;
+            decode_table(i, n, &mut table);
+            if is_assoc_raw(&table, n) {
+                assoc += 1;
             }
-            if is_assoc_raw(&table, n) { assoc += 1; }
-            if is_comm_raw(&table, n) { comm += 1; }
-            if has_identity_raw(&table, n) { has_id += 1; }
-            if is_idemp_raw(&table, n) { idemp += 1; }
+            if is_comm_raw(&table, n) {
+                comm += 1;
+            }
+            if has_identity_raw(&table, n) {
+                has_id += 1;
+            }
+            if is_idemp_raw(&table, n) {
+                idemp += 1;
+            }
         }
 
         assert_eq!(assoc, 8, "Expected 8 associative magmas");
@@ -1060,11 +980,7 @@ mod tests {
 
         for i in 0..total {
             let mut table = vec![0u8; cells];
-            let mut temp = i;
-            for cell in 0..cells {
-                table[cell] = (temp % n as u64) as u8;
-                temp /= n as u64;
-            }
+            decode_table(i, n, &mut table);
             match (is_assoc_raw(&table, n), is_comm_raw(&table, n)) {
                 (true, true) => tt = true,
                 (true, false) => tf = true,
@@ -1077,36 +993,6 @@ mod tests {
         assert!(tf, "No associative+¬commutative magma found");
         assert!(ft, "No ¬associative+commutative magma found");
         assert!(ff, "No ¬associative+¬commutative magma found");
-    }
-
-    // ── Feature: Term computation determinism ──────────────────
-    // Given: ANY term and assignment
-    // Then: compute() returns the same result each time
-
-    #[test]
-    fn term_var_compute_deterministic() {
-        let mut vars = std::collections::HashMap::new();
-        vars.insert("x".to_string(), 1u8);
-        let term = Term::Var("x".to_string());
-        let table = vec![0u8, 1, 1, 0]; // XOR on {0,1}
-        let r1 = term.compute(&table, 2, &vars);
-        let r2 = term.compute(&table, 2, &vars);
-        assert_eq!(r1, r2);
-    }
-
-    #[test]
-    fn term_op_compute_deterministic() {
-        let mut vars = std::collections::HashMap::new();
-        vars.insert("x".to_string(), 0u8);
-        vars.insert("y".to_string(), 1u8);
-        let term = Term::Op(
-            Box::new(Term::Var("x".to_string())),
-            Box::new(Term::Var("y".to_string())),
-        );
-        let table = vec![0u8, 1, 1, 0]; // XOR
-        let r1 = term.compute(&table, 2, &vars);
-        let r2 = term.compute(&table, 2, &vars);
-        assert_eq!(r1, r2);
     }
 
     // ── Feature: Trivial magma (size 1) has all properties ─────
@@ -1130,15 +1016,15 @@ mod tests {
         fn tla_output_brackets(table in arb_table_2()) {
             let m = Magma { size: 2, table };
             let tla = m.to_tla();
-            prop_assert!(tla.starts_with('['));
-            prop_assert!(tla.ends_with(']'));
+            prop_assert!(tla.starts_with('('));
+            prop_assert!(tla.ends_with(')'));
         }
 
         #[test]
         fn tla_output_entry_count_2(table in arb_table_2()) {
             let m = Magma { size: 2, table };
             let tla = m.to_tla();
-            let count = tla.matches("|->").count();
+            let count = tla.matches(":>").count();
             prop_assert_eq!(count, 4); // 2*2 entries
         }
 
@@ -1146,7 +1032,7 @@ mod tests {
         fn tla_output_entry_count_3(table in arb_table_3()) {
             let m = Magma { size: 3, table };
             let tla = m.to_tla();
-            let count = tla.matches("|->").count();
+            let count = tla.matches(":>").count();
             prop_assert_eq!(count, 9); // 3*3 entries
         }
     }
@@ -1195,16 +1081,15 @@ mod tests {
 
         for i in 0..total {
             let mut table = vec![0u8; cells];
-            let mut temp = i;
-            for cell in 0..cells {
-                table[cell] = (temp % n as u64) as u8;
-                temp /= n as u64;
-            }
+            decode_table(i, n, &mut table);
 
-            let eq_result = check_eq_all_assignments(&table, n, &lhs, &rhs, &vars);
+            let eq_result = check_eq_all_assignments(&table, n, &lhs, &rhs, &vars).unwrap();
             let prop_result = is_assoc_raw(&table, n);
-            assert_eq!(eq_result, prop_result,
-                "Equation vs property disagreement for table {:?}", table);
+            assert_eq!(
+                eq_result, prop_result,
+                "Equation vs property disagreement for table {:?}",
+                table
+            );
         }
     }
 
@@ -1229,16 +1114,155 @@ mod tests {
 
         for i in 0..total {
             let mut table = vec![0u8; cells];
-            let mut temp = i;
-            for cell in 0..cells {
-                table[cell] = (temp % n as u64) as u8;
-                temp /= n as u64;
-            }
+            decode_table(i, n, &mut table);
 
-            let eq_result = check_eq_all_assignments(&table, n, &lhs, &rhs, &vars);
+            let eq_result = check_eq_all_assignments(&table, n, &lhs, &rhs, &vars).unwrap();
             let prop_result = is_comm_raw(&table, n);
-            assert_eq!(eq_result, prop_result,
-                "Commutativity equation vs property disagreement for table {:?}", table);
+            assert_eq!(
+                eq_result, prop_result,
+                "Commutativity equation vs property disagreement for table {:?}",
+                table
+            );
         }
+    }
+
+    // ── Input limits ────────────────────────────────────────────
+
+    // compute returns Err (not panic) when a variable is absent from the assignment
+    #[test]
+    fn compute_missing_variable_returns_err() {
+        let table = vec![0u8, 1, 1, 0]; // XOR on {0,1}
+        let vars = std::collections::HashMap::new(); // intentionally empty
+        let term = Term::Var("x".to_string());
+        let result = term.compute(&table, 2, &vars);
+        assert!(result.is_err(), "expected Err for missing variable, got Ok");
+        let msg = result.unwrap_err();
+        assert!(
+            msg.contains("Variable 'x'"),
+            "error message should name the variable; got: {msg}"
+        );
+    }
+
+    // check_eq_recurse recursion depth
+    // equals variables.len(); an unbounded list from Python overflows the
+    // native stack (process abort — pyo3 cannot catch it). The variables
+    // list must be rejected with Err before recursing.
+    #[test]
+    fn check_equation_too_many_variables_returns_err() {
+        let table = vec![0u8]; // size-1 magma
+        let vars: Vec<String> = (0..100_000).map(|i| format!("v{i}")).collect();
+        let lhs = Term::Var("v0".to_string());
+        let rhs = Term::Var("v0".to_string());
+        let result = check_eq_all_assignments(&table, 1, &lhs, &rhs, &vars);
+        assert!(result.is_err(), "expected Err for oversized variables list");
+        let msg = result.unwrap_err();
+        assert!(
+            msg.contains("variables"),
+            "error should name the variables limit; got: {msg}"
+        );
+    }
+
+    // The boundary case needs no deep recursion, so without the cap it fails on
+    // the assertion below, where the 100,000-variable case kills the process.
+    #[test]
+    fn check_equation_one_past_max_variables_returns_err() {
+        let vars: Vec<String> = (0..=MAX_VARIABLES).map(|i| format!("v{i}")).collect();
+        let x = Term::Var("v0".to_string());
+        assert!(check_eq_all_assignments(&[0u8], 1, &x, &x, &vars).is_err());
+    }
+
+    // Positive control: exactly MAX_VARIABLES still evaluates normally.
+    #[test]
+    fn check_equation_at_max_variables_still_works() {
+        let table = vec![0u8]; // size-1 magma: x = x holds trivially
+        let vars: Vec<String> = (0..MAX_VARIABLES).map(|i| format!("v{i}")).collect();
+        let lhs = Term::Var("v0".to_string());
+        let rhs = Term::Var("v0".to_string());
+        assert_eq!(
+            check_eq_all_assignments(&table, 1, &lhs, &rhs, &vars),
+            Ok(true)
+        );
+    }
+
+    // compute propagates Err through Op nodes
+    #[test]
+    fn compute_missing_variable_propagates_through_op() {
+        let table = vec![0u8, 1, 1, 0];
+        let mut vars = std::collections::HashMap::new();
+        vars.insert("x".to_string(), 0u8);
+        // y is absent
+        let term = Term::Op(
+            Box::new(Term::Var("x".to_string())),
+            Box::new(Term::Var("y".to_string())),
+        );
+        let result = term.compute(&table, 2, &vars);
+        assert!(result.is_err(), "expected Err propagating through Op");
+    }
+
+    // compute returns Err (not assert-panic) when a literal exceeds magma size
+    #[test]
+    fn compute_literal_out_of_range_returns_err() {
+        let table = vec![0u8, 1, 1, 0]; // size-2 table
+        let vars = std::collections::HashMap::new();
+        let term = Term::Lit(5u8); // 5 >= 2 — out of range
+        let result = term.compute(&table, 2, &vars);
+        assert!(
+            result.is_err(),
+            "expected Err for literal out of range, got Ok"
+        );
+        let msg = result.unwrap_err();
+        assert!(
+            msg.contains("out of range"),
+            "error message should mention 'out of range'; got: {msg}"
+        );
+    }
+
+    // In-range literals produce Ok
+    #[test]
+    fn compute_literal_in_range_returns_ok() {
+        let table = vec![0u8, 1, 1, 0];
+        let vars = std::collections::HashMap::new();
+        let term = Term::Lit(1u8); // 1 < 2 — valid
+        assert_eq!(term.compute(&table, 2, &vars).unwrap(), 1u8);
+    }
+
+    // Built by hand because parse_term_depth needs a Python runtime.
+    #[test]
+    fn deeply_nested_term_compute_ok() {
+        // Build a left-leaning chain: ((x * x) * x) * x ... 10 levels deep
+        let table = vec![0u8, 1, 1, 0]; // XOR on {0,1}
+        let mut vars = std::collections::HashMap::new();
+        vars.insert("x".to_string(), 1u8);
+
+        let mut term: Term = Term::Var("x".to_string());
+        for _ in 0..10 {
+            term = Term::Op(Box::new(term), Box::new(Term::Var("x".to_string())));
+        }
+        // XOR of 1 eleven times: 1 (odd number)
+        let result = term.compute(&table, 2, &vars).unwrap();
+        assert_eq!(result, 1u8);
+    }
+
+    #[test]
+    fn magma_count_matches_formula_and_rejects_overflow() {
+        assert_eq!(magma_count(1).unwrap(), 1);
+        assert_eq!(magma_count(2).unwrap(), 16);
+        assert_eq!(magma_count(3).unwrap(), 19_683);
+        assert_eq!(magma_count(4).unwrap(), 4_294_967_296);
+        // 6^36 does not fit in u64.
+        assert!(magma_count(6).is_err());
+    }
+
+    // Every index decodes to a different valid table.
+    #[test]
+    fn decode_table_enumerates_each_operation_once() {
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..magma_count(3).unwrap() {
+            let mut table = vec![0u8; 9];
+            decode_table(i, 3, &mut table);
+            assert!(table.iter().all(|&v| v < 3));
+            seen.insert(table);
+        }
+        assert_eq!(seen.len(), 19_683);
     }
 }

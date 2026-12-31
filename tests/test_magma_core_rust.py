@@ -7,7 +7,11 @@ from data_models in behavior, and that the Rust-only functions
 
 import pytest
 
+from data_models import Magma
+
 magma_core = pytest.importorskip("magma_core")
+
+pytestmark = pytest.mark.cross_language
 
 
 class TestRustMagmaBasic:
@@ -63,9 +67,14 @@ class TestRustMagmaBasic:
         assert "1" in s
 
     def test_to_tla(self, xor_magma):
-        tla = xor_magma.to_tla()
-        assert "<<0, 0>> |-> 0" in tla
-        assert "<<0, 1>> |-> 1" in tla
+        assert (
+            xor_magma.to_tla()
+            == "(<<0, 0>> :> 0 @@ <<0, 1>> :> 1 @@ <<1, 0>> :> 1 @@ <<1, 1>> :> 0)"
+        )
+
+    def test_to_tla_matches_python(self):
+        table = [[0, 2, 1], [2, 1, 0], [1, 0, 2]]
+        assert magma_core.Magma(3, table).to_tla() == Magma(size=3, operation=table).to_tla()
 
     def test_invalid_size_mismatch(self):
         with pytest.raises(Exception):
@@ -88,10 +97,6 @@ class TestGenerateAllMagmas:
     def test_too_large_raises(self):
         with pytest.raises(ValueError, match="too large"):
             magma_core.generate_all_magmas(5)
-
-    def test_returns_list(self):
-        magmas = magma_core.generate_all_magmas(2)
-        assert isinstance(magmas, list)
 
 
 class TestCountProperties:
@@ -125,6 +130,29 @@ class TestCountProperties:
         assert sum(1 for m in magmas if m.has_identity() is not None) == counts.has_identity
         assert sum(1 for m in magmas if m.is_idempotent()) == counts.idempotent
 
+    def test_groups_counted_by_both_counters(self):
+        """Labelled groups: n!/|Aut(Z_n)| for prime n, so 2 of size 2 and 3 of size 3."""
+        for size, groups in [(1, 1), (2, 2), (3, 3)]:
+            assert magma_core.count_properties(size).group == groups
+            assert magma_core.count_properties_parallel(size).group == groups
+
+
+class TestCheckEquationRejectsBadInput:
+    """Bad arguments must raise, not panic or overflow the native stack."""
+
+    @pytest.fixture
+    def trivial(self):
+        return magma_core.Magma(1, [[0]])
+
+    def test_too_many_variables(self, trivial):
+        variables = [f"v{i}" for i in range(17)]
+        with pytest.raises(ValueError, match="Too many variables"):
+            magma_core.check_equation(trivial, ["v0"], ["v0"], variables)
+
+    def test_variable_missing_from_list(self, trivial):
+        with pytest.raises(ValueError, match="'y' not in assignment"):
+            magma_core.check_equation(trivial, ["x"], ["y"], ["x"])
+
 
 class TestFindCounterexamples:
     def test_commutative_not_implies_associative(self):
@@ -144,18 +172,21 @@ class TestFindCounterexamples:
     def test_idempotent_not_implies_commutative(self):
         results = magma_core.find_counterexamples("idempotent", "commutative", 3, 10)
         assert len(results) > 0
+        for m in results:
+            assert m.is_idempotent() is True
+            assert m.is_commutative() is False
 
     def test_limit_respected(self):
         results = magma_core.find_counterexamples("commutative", "associative", 3, 3)
-        assert len(results) <= 3
+        assert len(results) == 3
 
     def test_unknown_property_raises(self):
         with pytest.raises(ValueError, match="Unknown property"):
             magma_core.find_counterexamples("unknown", "associative", 2, 1)
 
 
-class TestRustMatchesPython:
-    """Cross-validate Rust results against the known Python results from test_data_models."""
+class TestKnownMagmas:
+    """The properties of well-known magmas."""
 
     def test_xor_matches(self):
         m = magma_core.Magma(2, [[0, 1], [1, 0]])
@@ -316,7 +347,7 @@ class TestFilterMagmas:
 
     def test_limit_respected(self):
         results = magma_core.filter_magmas(["commutative"], [], 3, 5)
-        assert len(results) <= 5
+        assert len(results) == 5
 
     def test_unknown_required_raises(self):
         with pytest.raises(ValueError, match="Unknown property"):

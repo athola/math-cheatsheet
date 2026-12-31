@@ -55,8 +55,18 @@ Thumbs.db
 # Egregore ephemeral state
 .egregore/
 
+# Claude Code & related agent tooling (per-clone, not project state)
+CLAUDE.md
+.claude/state/
+.clawhub/
+reviews/
+skills/
+
 # Ephemeral planning docs
 docs/plans/
+
+# Archived docs: files already committed stay tracked, new ones are ignored
+docs/archive/
 
 # Lean 4 / Lake build artifacts
 lean/.lake/
@@ -65,8 +75,12 @@ lean/.lake/
 rust/target/
 rust/Cargo.lock
 
+# LLM answer cache: full replies, which can quote account details
+experiments/eval_cache.json
+
 # Large data files (download via make download-etp)
 research/data/etp/implications.csv
+research/data/etp/implications.csv.sha256
 
 # TLA+ generated outputs and tools
 tla/MagmaSpecifications/exploration_results.json

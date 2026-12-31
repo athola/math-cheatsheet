@@ -41,9 +41,9 @@ def find_counterexamples(size: int = 3) -> dict[str, list]:
     """Find magmas that witness classic non-implications.
 
     Returns a dict with keys:
-      comm_not_assoc  — commutative but not associative
-      assoc_not_comm  — associative but not commutative
-      idemp_not_comm  — idempotent but not commutative
+      comm_not_assoc: commutative but not associative
+      assoc_not_comm: associative but not commutative
+      idemp_not_comm: idempotent but not commutative
     """
     magmas = generate_all_magmas(size)
     return {

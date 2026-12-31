@@ -1,24 +1,16 @@
-"""Canonical Term AST and parser (issue #27).
+"""Terms of the free magma, their parser and the rules that need only terms.
 
-Replaces the independent Term/parser implementations that previously lived
-in ``equation_analyzer.py`` and ``etp_equations.py``. Those modules now
-re-export ``Term``, ``NodeType``, ``var``, ``op``, and the parser from
-here so that:
-
-- Bug fixes only need to be applied once.
-- There is a single authoritative definition of what a term *is*.
-- The domain-specific ``Equation`` wrappers (a frozen identity in
-  ``equation_analyzer``, a metadata-rich catalog entry in
-  ``etp_equations``, and a property-labelled ``Equation`` in
-  ``data_models``) stay where they belong — they compose over the
-  canonical ``Term`` rather than duplicating it.
+``equation_analyzer.Equation`` and ``etp_equations.Equation`` both wrap a pair
+of these terms, so a parser fix or a new structural rule belongs here.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 
+from equation_parser_utils import is_variable_name
 from equation_parser_utils import tokenize_equation as _tokenize
 
 
@@ -34,12 +26,33 @@ class Term:
     Uses ``NodeType`` rather than a boolean flag so that new node kinds
     (e.g. constants for Phase 6 rewrite analysis) can be added without
     a boolean explosion.
+
+    Field invariants, checked at construction so a malformed term fails where
+    it is built rather than in some later traversal:
+
+    - VAR nodes have a non-blank ``name`` and no children.
+    - OP nodes have both children and no ``name``. A stray name would take
+      part in equality, so two terms could print alike yet compare unequal.
     """
 
     node_type: NodeType
     name: str = ""
     left: Term | None = None
     right: Term | None = None
+
+    def __post_init__(self) -> None:
+        if self.node_type is NodeType.VAR:
+            if not self.name.strip():
+                raise ValueError("VAR node must have a non-empty, non-whitespace name")
+            if self.left is not None or self.right is not None:
+                raise ValueError("VAR node must not have children")
+        elif self.node_type is NodeType.OP:
+            if self.left is None or self.right is None:
+                raise ValueError("OP node must have both left and right children")
+            if self.name:
+                raise ValueError(f"OP node must not have a name, got {self.name!r}")
+        else:
+            raise ValueError(f"Unknown node type: {self.node_type!r}")
 
     @property
     def is_var(self) -> bool:
@@ -64,20 +77,13 @@ class Term:
         lt, rt = self._lr()
         return 1 + max(lt.depth(), rt.depth())
 
-    def size(self) -> int:
-        """Count the number of ``*`` operations."""
-        if self.is_var:
-            return 0
-        lt, rt = self._lr()
-        return 1 + lt.size() + rt.size()
-
     def substitute(self, mapping: dict[str, Term]) -> Term:
         if self.is_var:
             return mapping.get(self.name, self)
         lt, rt = self._lr()
         return Term(NodeType.OP, left=lt.substitute(mapping), right=rt.substitute(mapping))
 
-    def evaluate(self, table: list[list[int]], assignment: dict[str, int]) -> int:
+    def evaluate(self, table: Sequence[Sequence[int]], assignment: dict[str, int]) -> int:
         """Evaluate this term in a finite magma given variable assignments."""
         if self.is_var:
             return assignment[self.name]
@@ -101,13 +107,75 @@ def op(left: Term, right: Term) -> Term:
     return Term(NodeType.OP, left=left, right=right)
 
 
+def canonical_var_op_sides(lhs: Term, rhs: Term) -> tuple[Term | None, Term | None]:
+    """Return ``(var_side, op_side)`` if exactly one side is a leaf variable.
+
+    Returns ``(None, None)`` when neither or both sides are variables. The
+    binary VAR/OP ADT means ``not is_var`` is equivalent to ``is_op``, so
+    the second slot is always an OP node when the result is non-None and
+    callers can safely invoke ``op_side._lr()``.
+    """
+    if lhs.is_var and not rhs.is_var:
+        return lhs, rhs
+    if rhs.is_var and not lhs.is_var:
+        return rhs, lhs
+    return None, None
+
+
+def match_pattern(pattern: Term, target: Term, bindings: dict[str, Term]) -> bool:
+    """Is ``target`` an instance of ``pattern``, consistently with ``bindings``?
+
+    Every occurrence of a pattern variable must bind to the same sub-term, so
+    ``x * x`` matches ``a * a`` but not ``a * b``. ``bindings`` is extended on
+    success and left as it was on failure, so one dict can be shared across
+    several matches.
+    """
+    if pattern.is_var:
+        if pattern.name not in bindings:
+            bindings[pattern.name] = target
+            return True
+        return bindings[pattern.name] == target
+    if target.is_var:
+        return False
+    snapshot = bindings.copy()
+    if all(match_pattern(p, t, bindings) for p, t in zip(pattern._lr(), target._lr())):
+        return True
+    bindings.clear()
+    bindings.update(snapshot)
+    return False
+
+
+def is_instance(h: tuple[Term, Term], t: tuple[Term, Term]) -> bool:
+    """Is the law ``t`` a substitution instance of the law ``h``?
+
+    ``h`` is tried both ways round because ``a = b`` and ``b = a`` are the same
+    law. A substitution instance of a law always follows from it.
+    """
+    for h_lhs, h_rhs in (h, h[::-1]):
+        bindings: dict[str, Term] = {}
+        if match_pattern(h_lhs, t[0], bindings) and match_pattern(h_rhs, t[1], bindings):
+            return True
+    return False
+
+
+def forces_collapse(lhs: Term, rhs: Term) -> bool:
+    """Does a variable stand alone on one side and not occur on the other?
+
+    Such a law holds only in a one-element magma: with the other side fixed,
+    every element equals it. The rule is sound but incomplete, since longer
+    laws can force the same thing without having this shape.
+    """
+    return any(
+        side.is_var and side.name not in other.variables()
+        for side, other in ((lhs, rhs), (rhs, lhs))
+    )
+
+
 # --- Parsing ---
 
 
 def _parse_expr(tokens: list[str], pos: int) -> tuple[Term, int]:
     """Parse ``primary (* primary)*`` with left-to-right associativity."""
-    if pos >= len(tokens):
-        raise ValueError("Unexpected end of expression")
     left, pos = _parse_primary(tokens, pos)
     while pos < len(tokens) and tokens[pos] == "*":
         right, pos = _parse_primary(tokens, pos + 1)
@@ -124,18 +192,9 @@ def _parse_primary(tokens: list[str], pos: int) -> tuple[Term, int]:
         if pos >= len(tokens) or tokens[pos] != ")":
             raise ValueError(f"Expected ')' at position {pos}")
         return expr, pos + 1
-    if tokens[pos].isalpha() and tokens[pos] != "*":
+    if is_variable_name(tokens[pos]):
         return var(tokens[pos]), pos + 1
     raise ValueError(f"Unexpected token '{tokens[pos]}' at position {pos}")
-
-
-def parse_term(text: str) -> Term:
-    """Parse a single term expression (no ``=``)."""
-    tokens = _tokenize(text)
-    result, pos = _parse_expr(tokens, 0)
-    if pos != len(tokens):
-        raise ValueError(f"Unexpected trailing tokens at position {pos}: {tokens[pos:]}")
-    return result
 
 
 def parse_equation_terms(text: str) -> tuple[Term, Term]:
@@ -145,7 +204,6 @@ def parse_equation_terms(text: str) -> tuple[Term, Term]:
     Callers wrap the returned pair in whatever ``Equation`` class fits
     their domain (frozen identity, id/text/metadata, property catalog).
     """
-    text = text.strip().replace("◇", "*").replace("⋄", "*")
     parts = text.split("=", 1)
     if len(parts) != 2:
         raise ValueError(f"No '=' found in equation: {text}")
@@ -165,6 +223,9 @@ __all__ = [
     "Term",
     "var",
     "op",
-    "parse_term",
+    "canonical_var_op_sides",
+    "forces_collapse",
+    "match_pattern",
+    "is_instance",
     "parse_equation_terms",
 ]

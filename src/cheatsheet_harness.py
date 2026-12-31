@@ -1,28 +1,29 @@
 """Unified cheatsheet validation harness.
 
 Validates cheatsheets from five angles:
-1. Compliance  — size, encoding, format constraints
-2. Structure   — expected sections and technical content
-3. Accuracy    — decision procedure correctness on known problems
-4. Regression  — cross-version accuracy comparison
-5. Competition — evaluation prompt format simulation
+1. Compliance: size, encoding and format constraints
+2. Structure: expected sections and technical content
+3. Accuracy: the analyzer's answers on known problems (ignores CHEATSHEET_PATH)
+4. Regression: structure score of every version (ignores CHEATSHEET_PATH)
+5. Competition: size of the filled-in competition prompt
 
 Usage:
-    python -m src.cheatsheet_harness [ANGLE] [CHEATSHEET_PATH]
-    python -m src.cheatsheet_harness compliance cheatsheet/v3.txt
+    python -m src.cheatsheet_harness [ANGLE] [CHEATSHEET_PATH] [--json]
+    python -m src.cheatsheet_harness compliance cheatsheet/v2.txt
     python -m src.cheatsheet_harness all cheatsheet/final.txt
     python -m src.cheatsheet_harness regression
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from config import MAX_CHEATSHEET_BYTES
+from config import EVAL_PROMPT, MAX_CHEATSHEET_BYTES
 from equation_analyzer import (
     ImplicationVerdict,
     analyze_implication,
@@ -44,7 +45,7 @@ KNOWN_PROBLEMS: list[tuple[str, str, bool, str]] = [
     ("x = y", "x * (y * z) = (x * y) * z", True, "collapse-H-assoc"),
     ("x * x = x", "x = y", False, "collapse-T-non-collapse-H"),
     ("x = x", "x * y = y * x", False, "tautology-H"),
-    # --- Phase 2: Variable analysis ---
+    # --- Phase 4: Counterexample testing (new variables) ---
     ("x * (x * x) = x", "x * y = y * x", False, "new-var-y"),
     ("x * x = x", "x * y = y * x", False, "new-var-idem-to-comm"),
     # --- Phase 3: Substitution ---
@@ -149,7 +150,6 @@ class CompetitionResult:
     cheatsheet_fits: bool = False
     prompt_size_bytes: int = 0
     estimated_tokens: int = 0
-    prompt_preview: str = ""
     passed: bool = False
 
 
@@ -248,7 +248,7 @@ def _check_phases(content: str, lines: list[str], result: StructureResult) -> No
             seen = set(result.phases_found)
             for heading in section_headings[:8]:
                 marker = f"SECTION: {heading.lstrip('#').strip().upper()[:30]}"
-                if marker and marker not in seen:
+                if marker not in seen:
                     result.phases_found.append(marker)
                     seen.add(marker)
 
@@ -325,77 +325,16 @@ def validate_structure(cheatsheet_path: Path) -> StructureResult:
 # ---------------------------------------------------------------------------
 
 
-def load_training_set(
-    path: Path | str = Path("research/data/etp/competition-training.jsonl"),
-) -> list[tuple[str, str, bool, str]] | None:
-    """Load the full training set from the ETP data directory, if present.
-
-    Returns ``None`` when the file does not exist so callers can fall back to
-    the curated ``KNOWN_PROBLEMS``. Supports JSONL or JSON array format with
-    the same shape as the competition problems (``equation_1``, ``equation_2``,
-    ``answer``, optional ``difficulty`` / ``id``).
-
-    Regression #33: previously the harness was limited to 24 hand-curated
-    problems, which was too small a sample to catch accuracy regressions on
-    the broader matrix.
-    """
-    p = Path(path)
-    if not p.exists():
-        logger.debug("Training set not found at %s; using KNOWN_PROBLEMS fallback", p)
-        return None
-
-    problems: list[tuple[str, str, bool, str]] = []
-    content = p.read_text(encoding="utf-8").strip()
-    if content.startswith("["):
-        raw_records = json.loads(content)
-    else:
-        raw_records = []
-        for line in content.splitlines():
-            line = line.strip()
-            if line:
-                raw_records.append(json.loads(line))
-    for rec in raw_records:
-        h = rec.get("equation_1") or rec.get("hypothesis")
-        t = rec.get("equation_2") or rec.get("target")
-        ans = rec.get("answer")
-        if h is None or t is None or ans is None:
-            continue
-        label = str(rec.get("id") or rec.get("label") or rec.get("difficulty") or "training")
-        problems.append((h, t, bool(ans), label))
-    return problems or None
-
-
 def validate_accuracy(
     problems: list[tuple[str, str, bool, str]] | None = None,
-    *,
-    use_training_set: bool = False,
-    training_set_path: Path | str | None = None,
 ) -> AccuracyResult:
-    """Test the decision procedure against known-answer problems.
+    """Score the structural analyzer on ``problems`` (default ``KNOWN_PROBLEMS``).
 
-    Parameters
-    ----------
-    problems:
-        Explicit problem list. If ``None`` and ``use_training_set`` is
-        ``True``, the full training set is loaded from
-        ``training_set_path`` (or the default ETP location). Otherwise the
-        curated ``KNOWN_PROBLEMS`` list is used.
-    use_training_set:
-        When true, load the full training set. Falls back to
-        ``KNOWN_PROBLEMS`` if the training file is missing.
-    training_set_path:
-        Optional override for the training set location.
+    This tests the rules in code and does not read the cheatsheet. For accuracy
+    on a sample of the full matrix, see ``make accuracy-gate``.
     """
     if problems is None:
-        if use_training_set:
-            loaded = load_training_set(
-                training_set_path
-                if training_set_path is not None
-                else Path("research/data/etp/competition-training.jsonl")
-            )
-            problems = loaded if loaded is not None else KNOWN_PROBLEMS
-        else:
-            problems = KNOWN_PROBLEMS
+        problems = KNOWN_PROBLEMS
 
     result = AccuracyResult(total=len(problems))
 
@@ -405,10 +344,8 @@ def validate_accuracy(
             t = parse_equation(t_str)
             analysis = analyze_implication(h, t)
 
+            # UNKNOWN counts as FALSE, the cheatsheet's default.
             predicted = analysis.verdict == ImplicationVerdict.TRUE
-            if analysis.verdict == ImplicationVerdict.UNKNOWN:
-                predicted = False  # Default FALSE per cheatsheet
-
             is_correct = predicted == expected
             pr = ProblemResult(
                 hypothesis=h_str,
@@ -465,11 +402,10 @@ def validate_accuracy(
 def validate_regression(
     cheatsheet_dir: Path | None = None,
 ) -> RegressionResult:
-    """Compare accuracy across all cheatsheet versions.
+    """Compare the structure score of every cheatsheet version.
 
-    This validates that the decision procedure (which the cheatsheets
-    teach) produces correct answers, and that structural quality hasn't
-    regressed across versions.
+    Fails if a version scores lower than the one before it, or if
+    ``validate_accuracy`` fails. That second check is the same for all versions.
     """
     if cheatsheet_dir is None:
         cheatsheet_dir = CHEATSHEET_DIR
@@ -495,7 +431,7 @@ def validate_regression(
         result.best_version = max(result.versions, key=lambda k: result.versions[k])
 
     # Check for regressions among sequential v-numbered versions only.
-    # "final" is a release snapshot — it gets scored but doesn't
+    # "final" is a release snapshot: it gets scored but doesn't
     # participate in the sequential regression check.
     v_versions = [
         (name, score)
@@ -518,48 +454,27 @@ def validate_regression(
 # Angle 5: Competition format simulation
 # ---------------------------------------------------------------------------
 
-# The evaluation prompt format per the competition playground
-_COMPETITION_PROMPT_TEMPLATE = """\
-You are given the following reference material (cheatsheet):
-
-<cheatsheet>
-{cheatsheet}
-</cheatsheet>
-
-Now solve the following problem:
-
-Given that Equation 1: {equation_1}
-holds for all elements in a magma (a set with a binary operation *),
-does it necessarily follow that Equation 2: {equation_2}
-also holds for all elements?
-
-Answer TRUE or FALSE. Provide your reasoning step by step.
-"""
-
 
 def validate_competition(
     cheatsheet_path: Path,
-    sample_h: str = "x * (y * z) = (x * y) * z",
-    sample_t: str = "x * y = y * x",
 ) -> CompetitionResult:
-    """Simulate the competition evaluation format."""
+    """Fill the competition prompt with the cheatsheet and measure it."""
     result = CompetitionResult()
 
     if not cheatsheet_path.exists():
         return result
 
     cheatsheet = cheatsheet_path.read_text(encoding="utf-8")
-    prompt = _COMPETITION_PROMPT_TEMPLATE.format(
+    prompt = EVAL_PROMPT.format(
         cheatsheet=cheatsheet,
-        equation_1=sample_h,
-        equation_2=sample_t,
+        equation1="x * (y * z) = (x * y) * z",
+        equation2="x * y = y * x",
     )
 
     result.prompt_size_bytes = len(prompt.encode("utf-8"))
     # Rough token estimate: ~4 chars per token for English
     result.estimated_tokens = result.prompt_size_bytes // 4
     result.cheatsheet_fits = len(cheatsheet.encode("utf-8")) <= MAX_CHEATSHEET_BYTES
-    result.prompt_preview = prompt[:200] + "..."
     result.passed = result.cheatsheet_fits
     return result
 
@@ -569,13 +484,15 @@ def validate_competition(
 # ---------------------------------------------------------------------------
 
 
+ANGLES = ("compliance", "structure", "accuracy", "regression", "competition")
+
+
 def run_harness(
     cheatsheet_path: Path,
     angles: list[str] | None = None,
 ) -> HarnessReport:
     """Run the full validation harness or selected angles."""
-    all_angles = {"compliance", "structure", "accuracy", "regression", "competition"}
-    angles_set = all_angles if angles is None else set(angles) & all_angles
+    angles_set = set(ANGLES) if angles is None else set(angles) & set(ANGLES)
 
     report = HarnessReport()
 
@@ -714,26 +631,28 @@ def print_report(report: HarnessReport) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
-    args = argv if argv is not None else sys.argv[1:]
+    parser = argparse.ArgumentParser(
+        prog="cheatsheet_harness", description="Validate a cheatsheet from five angles"
+    )
+    parser.add_argument("angle", nargs="?", default="all", choices=("all", *ANGLES))
+    parser.add_argument(
+        "cheatsheet",
+        nargs="?",
+        type=Path,
+        default=CHEATSHEET_DIR / "final.txt",
+        help="file to check; the accuracy and regression angles ignore it",
+    )
+    parser.add_argument("--json", action="store_true", help="also print the report as JSON")
+    # Intermixed, so that --json may stand between the other two.
+    args = parser.parse_intermixed_args(argv)
 
-    angle = args[0] if args else "all"
-    cheatsheet = args[1] if len(args) > 1 else str(CHEATSHEET_DIR / "final.txt")
-    path = Path(cheatsheet)
-
-    angles = None if angle == "all" else [angle]
-
-    report = run_harness(path, angles)
+    report = run_harness(args.cheatsheet, None if args.angle == "all" else [args.angle])
     print_report(report)
 
-    # JSON output to stderr for machine consumption
-    if "--json" in args:
-        # Serialize with fallback for non-serializable fields
-        def _ser(obj):
-            if hasattr(obj, "__dict__"):
-                return {k: v for k, v in obj.__dict__.items() if not k.startswith("_")}
-            return str(obj)
-
-        json.dump(asdict(report), sys.stdout, indent=2, default=_ser)
+    # JSON output to stdout for machine consumption / piping, appended after the
+    # human-readable report.
+    if args.json:
+        json.dump(asdict(report), sys.stdout, indent=2)
 
     return 0 if report.all_passed else 1
 

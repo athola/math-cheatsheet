@@ -1,131 +1,111 @@
-"""Python → Lean 4 bridge for Stage 2 formal verification (issue #32).
+"""Python → Lean 4 bridge for formal verification.
 
-Takes a Python-side implication outcome (typically a ``PredictionResult``
-plus the underlying ``CounterexampleMagma``) and emits a self-contained
-Lean 4 source snippet that restates the finding in a form ``lean`` can
-type-check. The initial scope covers FALSE implications witnessed by a
-finite 2-element magma; larger carriers and TRUE-side proof skeletons
-can follow the same pattern.
-
-The emitted source is intentionally minimal scaffolding:
-
-- One ``def`` for the binary operation, defined by ``match`` on the pair
-  of indices so the Cayley table is visible in the source.
-- Carrier is ``Fin n`` (standard Mathlib choice for small finite types).
-- One placeholder ``example : True := by trivial`` so the snippet
-  type-checks. Note: this body is a tautology — it does **not** witness
-  the implication. Upgrading to ``theorem h_not_implies_t : ¬ ... := by
-  decide`` once the equations are emitted as Lean propositions is
-  tracked as backlog issue O1 from PR #57 review.
-
-Callers intending to verify with ``lean --stdin`` should concatenate the
-snippet after whatever imports they need (typically just
-``import Mathlib.Data.Fin.Basic``).
+:func:`counterexample_to_lean_theorem` turns a finite counterexample into a
+self-contained Lean 4 theorem, ``¬ (H → T)`` over ``Fin n``, proved by
+``decide``. The output needs no imports.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
-# Allowed Lean identifier body chars after the ``op_`` prefix. We collapse any
-# run of disallowed chars into a single underscore and trim leading/trailing
-# underscores so names like ``"Z3 (Z/3Z addition)"`` produce ``op_Z3_Z_3Z_addition``
-# rather than ``op_Z3_(Z_3Z_addition)`` (NEW-I6 / N5).
-_OP_NAME_INVALID_RE = re.compile(r"[^A-Za-z0-9_]+")
+from cayley import freeze_table
+from term import Term, parse_equation_terms, var
 
-
-def _sanitize_op_name(magma_name: str) -> str:
-    """Convert a magma label into a valid Lean identifier body.
-
-    Collapses any run of non-identifier characters to ``_`` and strips
-    leading/trailing underscores. Caller is responsible for ensuring the
-    input has at least one identifier character (see input validation in
-    ``counterexample_to_lean``).
-    """
-    return _OP_NAME_INVALID_RE.sub("_", magma_name).strip("_")
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_INVALID_IDENTIFIER_CHARS_RE = re.compile(r"[^A-Za-z0-9_]+")
 
 
-def counterexample_to_lean(
+def _operation_name(magma_name: str) -> str:
+    """Turn a magma label such as ``"Z3 (Z/3Z addition)"`` into ``op_Z3_Z_3Z_addition``."""
+    if not magma_name.isprintable():
+        # A line break could end the header comment and start Lean code.
+        raise ValueError(f"magma_name {magma_name!r} contains unprintable characters")
+    body = _INVALID_IDENTIFIER_CHARS_RE.sub("_", magma_name).strip("_")
+    if not body:
+        raise ValueError(f"magma_name {magma_name!r} reduces to an empty Lean identifier")
+    return f"op_{body}"
+
+
+def counterexample_to_lean_theorem(
     *,
     h_text: str,
     t_text: str,
     magma_name: str,
     magma_size: int,
-    magma_table: list[list[int]],
+    magma_table: Sequence[Sequence[int]],
+    theorem_name: str = "h_not_implies_t",
 ) -> str:
-    """Emit a Lean 4 ``example`` block witnessing that H does not imply T.
+    """Emit a Lean 4 theorem proving that H does not imply T.
+
+    ``decide`` can evaluate the statement because every quantifier ranges over
+    ``Fin magma_size``. Lean rejects the theorem if the magma is not actually a
+    counterexample; this function does not check that itself.
+
+    Variables are renamed ``v0, v1, ...`` in alphabetical order, separately in
+    each equation, so a name that is a Lean keyword is harmless. The header is
+    built from the parsed equations and so always describes the theorem.
 
     Args:
-        h_text: Hypothesis equation, e.g. ``"x * y = y * x"``. Rendered as
-            a comment so a reader knows what the carrier is supposed to
-            disprove.
-        t_text: Target equation (also rendered as a comment).
-        magma_name: Short label (e.g. ``"N1"``) used in the generated
-            definition name so emitted snippets don't collide when stacked.
-        magma_size: ``n`` — number of elements in the carrier. Must be
-            consistent with ``magma_table``.
-        magma_table: 2D list where ``magma_table[i][j]`` is ``i * j``.
-
-    Returns:
-        Lean 4 source as a single string. Contains one ``def`` for the
-        binary operation and one ``example : True := by trivial`` block
-        annotated with both equation texts. The placeholder body type-checks
-        but does **not** discharge the implication — it is scaffolding so
-        the file compiles. Upgrading to a real ``decide``-discharged
-        theorem is backlog issue O1.
+        h_text: Hypothesis equation, e.g. ``"x * y = y * x"``.
+        t_text: Target equation, same syntax.
+        magma_name: Short label (e.g. ``"N1"``) used to name the operation.
+        magma_size: Number of elements in the carrier.
+        magma_table: ``magma_table[i][j]`` is ``i * j``.
+        theorem_name: Lean identifier. Use distinct names when putting several
+            theorems in one file.
 
     Raises:
-        ValueError: if ``magma_name`` is empty / whitespace-only, if
-            ``magma_size`` is not positive, or if ``magma_table`` isn't a
-            size×size square matrix with entries in ``[0, magma_size)``.
+        ValueError: if an equation cannot be parsed, the table is not a magma
+            of ``magma_size`` elements, ``magma_name`` has no usable
+            characters or contains a line break, or ``theorem_name`` is not a
+            plain identifier.
     """
-    if magma_size <= 0:
-        raise ValueError(f"magma_size must be positive, got {magma_size}")
-    sanitized = _sanitize_op_name(magma_name)
-    if not sanitized:
-        raise ValueError(f"magma_name {magma_name!r} reduces to an empty Lean identifier")
-    _validate_table(magma_size, magma_table)
+    if not _IDENTIFIER_RE.fullmatch(theorem_name):
+        raise ValueError(f"theorem_name {theorem_name!r} is not a plain Lean identifier")
+    op_name = _operation_name(magma_name)
+    table = freeze_table(magma_size, magma_table)
+    h_lhs, h_rhs, h_vars = _parse_renamed(h_text)
+    t_lhs, t_rhs, t_vars = _parse_renamed(t_text)
+    carrier = f"Fin {magma_size}"
 
-    op_name = f"op_{sanitized}"
-    # Each match arm writes one (i, j) → table[i][j] case. For a 2-element
-    # carrier this is four arms; scales quadratically in size, which is fine
-    # for the size-2 scope of this issue.
-    arms: list[str] = []
-    for i in range(magma_size):
-        for j in range(magma_size):
-            arms.append(f"  | ⟨{i}, _⟩, ⟨{j}, _⟩ => ⟨{magma_table[i][j]}, by decide⟩")
-    arms_block = "\n".join(arms)
+    def prop(lhs: Term, rhs: Term, variables: list[str]) -> str:
+        body = f"{_term_to_lean(lhs, op_name)} = {_term_to_lean(rhs, op_name)}"
+        return f"∀ {' '.join(variables)} : {carrier}, {body}"
 
+    arms = "\n".join(
+        f"  | ⟨{i}, _⟩, ⟨{j}, _⟩ => ⟨{cell}, by decide⟩"
+        for i, row in enumerate(table)
+        for j, cell in enumerate(row)
+    )
     return f"""\
 -- Counterexample witnessing that H does not imply T.
---   H: {h_text}
---   T: {t_text}
---   Magma: {magma_name} (size {magma_size}), Cayley table = {magma_table}
+--   H: {h_lhs} = {h_rhs}
+--   T: {t_lhs} = {t_rhs}
+--   Magma: {magma_name} (size {magma_size}), Cayley table = {[list(row) for row in table]}
 
-def {op_name} : Fin {magma_size} → Fin {magma_size} → Fin {magma_size}
-{arms_block}
+def {op_name} : {carrier} → {carrier} → {carrier}
+{arms}
 
--- The carrier satisfies H but not T; therefore H ⇏ T.
--- (Equation-level obligations should be discharged with `decide`
--- once the match definition is in scope.)
-example : True := by trivial
+theorem {theorem_name} :
+    ¬ (({prop(h_lhs, h_rhs, h_vars)}) → ({prop(t_lhs, t_rhs, t_vars)})) := by decide
 """
 
 
-def _validate_table(size: int, table: list[list[int]]) -> None:
-    """Reject malformed Cayley tables with a message that points at the fault."""
-    if len(table) != size:
-        raise ValueError(f"magma size {size} does not match table row count {len(table)}")
-    for row_index, row in enumerate(table):
-        if len(row) != size:
-            raise ValueError(
-                f"table is not square: row {row_index} has {len(row)} entries, expected {size}"
-            )
-        for col_index, cell in enumerate(row):
-            if not (0 <= cell < size):
-                raise ValueError(
-                    f"table entry [{row_index}][{col_index}]={cell} is outside [0, {size})"
-                )
+def _parse_renamed(text: str) -> tuple[Term, Term, list[str]]:
+    """Parse an equation and rename its variables to ``v0, v1, ...``."""
+    lhs, rhs = parse_equation_terms(text)
+    names = {name: var(f"v{i}") for i, name in enumerate(sorted(lhs.variables() | rhs.variables()))}
+    return lhs.substitute(names), rhs.substitute(names), [v.name for v in names.values()]
 
 
-__all__ = ["counterexample_to_lean"]
+def _term_to_lean(term: Term, op_name: str) -> str:
+    """Render a term as nested applications of ``op_name``."""
+    if term.is_var:
+        return term.name
+    left, right = term._lr()
+    return f"{op_name} ({_term_to_lean(left, op_name)}) ({_term_to_lean(right, op_name)})"
+
+
+__all__ = ["counterexample_to_lean_theorem"]

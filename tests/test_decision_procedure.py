@@ -7,11 +7,20 @@ Includes slow integration tests for accuracy on the full 22M matrix.
 
 import csv
 import json
+import logging
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
+from competition_evaluator import CompetitionEvaluator, EvalResult
 from decision_procedure import DecisionProcedure, PredictionResult
+from equation_analyzer import (
+    AnalysisResult,
+    ImplicationVerdict,
+    analyze_implication,
+    parse_equation,
+)
 from etp_equations import ETPEquations
 from implication_oracle import ImplicationOracle
 
@@ -19,48 +28,15 @@ DATA_DIR = Path(__file__).parent.parent / "research" / "data" / "etp"
 
 
 @pytest.fixture
-def equations_file(tmp_path: Path) -> Path:
-    """Create a small equations file.
+def make_procedure(tmp_path: Path):
+    """Build a procedure over the given equations, numbered from 1."""
 
-    Line N = Equation N:
-      1: x = x         (tautology)
-      2: x = y         (collapse: forces |M|=1)
-      3: x ◇ y = y ◇ x (commutativity, 2 vars)
-      4: x ◇ y = x     (left projection, 2 vars)
-      5: x ◇ y = z     (has new var z, 3 vars)
-    """
-    eq_path = tmp_path / "equations.txt"
-    eq_path.write_text(
-        "x = x\nx = y\nx ◇ y = y ◇ x\nx ◇ y = x\nx ◇ y = z\n",
-        encoding="utf-8",
-    )
-    return eq_path
+    def make(*equations: str, oracle: ImplicationOracle | None = None) -> DecisionProcedure:
+        path = tmp_path / "custom_equations.txt"
+        path.write_text("\n".join(equations), encoding="utf-8")
+        return DecisionProcedure(ETPEquations(path), oracle)
 
-
-@pytest.fixture
-def oracle_csv(tmp_path: Path) -> Path:
-    """Create a 5x5 implication matrix.
-
-    Encodes:
-      Eq1 (tautology): implies only itself
-      Eq2 (collapse): implies everything
-      Eq3 (commutative): implies 1, 3
-      Eq4 (projection): implies 1, 4
-      Eq5 (3-var): implies 1, 2, 5 (collapse-like because forces |M|=1)
-    """
-    csv_path = tmp_path / "implications.csv"
-    matrix = [
-        [3, -3, -3, -3, -3],  # Eq1: tautology
-        [3, 3, 3, 3, 3],  # Eq2: collapse
-        [3, -3, 3, -3, -3],  # Eq3
-        [3, -3, -3, 3, -3],  # Eq4
-        [3, 3, -3, -3, 3],  # Eq5
-    ]
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        for row in matrix:
-            writer.writerow(row)
-    return csv_path
+    return make
 
 
 @pytest.fixture
@@ -85,6 +61,27 @@ class TestPredictionResult:
         assert r.phase == "P0-self"
         assert r.reason == "Identical equations"
 
+    def test_phase_with_structural_suffix_accepted(self):
+        # P5b/P5c-structural carry a parenthesised internal-phase suffix
+        # (e.g. "P5b-structural(Phase 4)") that the validator must allow.
+        r = PredictionResult(True, "P5b-structural(Phase 4)", "x")
+        assert r.phase.startswith("P5b-structural")
+
+    def test_typoed_phase_rejected(self):
+        # #53: a typo like "P6-defualt" must fail at construction time
+        # rather than slip through string comparisons in tests/reporters.
+        with pytest.raises(ValueError, match="not in the closed taxonomy"):
+            PredictionResult(False, "P6-defualt", "typo")
+
+    def test_unknown_phase_prefix_rejected(self):
+        with pytest.raises(ValueError, match="not in the closed taxonomy"):
+            PredictionResult(True, "P99-magical", "ought to be impossible")
+
+    @pytest.mark.parametrize("phase", ["P0-selfish", "P6-default-ish", "P5b-structural2(x)"])
+    def test_valid_prefix_is_not_enough(self, phase: str):
+        with pytest.raises(ValueError, match="DecisionPhase"):
+            PredictionResult(True, phase, "r")
+
 
 class TestCollapsePrecomputation:
     def test_collapse_ids_detected(self, proc: DecisionProcedure):
@@ -95,6 +92,9 @@ class TestCollapsePrecomputation:
         assert 1 not in proc.collapse_ids
         assert 3 not in proc.collapse_ids
         assert 4 not in proc.collapse_ids
+
+    def test_collapse_ids_cannot_be_edited(self, proc: DecisionProcedure):
+        assert isinstance(proc.collapse_ids, frozenset)
 
 
 class TestPhase0SelfImplication:
@@ -133,35 +133,98 @@ class TestPhase3TautologyHypothesis:
 
 
 class TestPhase4NewVariables:
-    def test_new_vars_returns_false(self, proc: DecisionProcedure):
-        """Eq4 (x,y) -> Eq5 (x,y,z): target has new var z."""
-        result = proc.predict(4, 5)
-        assert result.prediction is False
-        assert result.phase == "P4-new-vars"
+    # This implication fails, but in none of the magmas that are tried.
+    def test_undecided_target_with_new_variable_defaults_to_false(self, make_procedure):
+        proc = make_procedure("x = x ◇ (x ◇ y)", "x ◇ y = x ◇ z")
+        result = proc.predict(1, 2)
+        assert (result.prediction, result.phase) == (False, "P4-new-vars")
         assert "z" in result.reason
+        assert "heuristic" in result.reason
+
+    @pytest.mark.parametrize(
+        ("h", "t", "phase"),
+        [
+            ("x ◇ y = y ◇ x", "a ◇ b = b ◇ a", "P5-substitution"),
+            ("x ◇ x = x ◇ y", "(x ◇ y) ◇ z = (x ◇ y) ◇ w", "P5b-structural(Phase 6)"),
+        ],
+    )
+    def test_a_proof_beats_the_new_variable_guess(self, make_procedure, h, t, phase):
+        result = make_procedure(h, t).predict(1, 2)
+        assert (result.prediction, result.phase) == (True, phase)
+
+    def test_equivalence_class_beats_the_new_variable_guess(self, make_procedure, tmp_path):
+        """Two equations with the same oracle row are equivalent even when one
+        uses more variables."""
+        csv_path = tmp_path / "all_equivalent.csv"
+        csv_path.write_text("3,4,-3\n4,3,-3\n3,3,3\n", encoding="utf-8")
+        proc = make_procedure(
+            "x ◇ y = y ◇ x",
+            "z ◇ (x ◇ y) = z ◇ (y ◇ x)",
+            "x = y",
+            oracle=ImplicationOracle(csv_path),
+        )
+        result = proc.predict(1, 2)
+        assert (result.prediction, result.phase) == (True, "P5a-equiv-class")
 
 
 class TestPhase5Substitution:
-    def test_substitution_instance_returns_true(self, proc: DecisionProcedure):
-        """Eq3 (x*y=y*x) specialized by y->x gives x*x=x*x (Eq1).
+    @pytest.mark.parametrize(
+        ("h", "t"),
+        [
+            ("x ◇ (y ◇ z) = (x ◇ y) ◇ z", "x ◇ (x ◇ z) = (x ◇ x) ◇ z"),
+            ("x ◇ (y ◇ z) = (x ◇ y) ◇ z", "y ◇ (y ◇ y) = (y ◇ y) ◇ y"),
+            ("x ◇ y = y ◇ x", "x ◇ (x ◇ y) = (x ◇ y) ◇ x"),
+        ],
+    )
+    def test_substitution_instance_returns_true(self, make_procedure, h, t):
+        result = make_procedure(h, t).predict(1, 2)
+        assert (result.prediction, result.phase) == (True, "P5-substitution")
 
-        But Eq1 is caught earlier by P1 (tautology target).
-        Test with a case where substitution applies after all earlier phases.
-        """
-        # Eq3 x*y=y*x, Eq4 x*y=x: not a substitution instance
+    def test_counterexample_when_not_an_instance(self, proc: DecisionProcedure):
+        """Eq3 (x◇y=y◇x) does not specialize to Eq4 (x◇y=x)."""
         result = proc.predict(3, 4)
-        # Falls through P5, then structural analysis may catch it via counterexample
-        assert result.prediction is False
-        assert result.phase in ("P5-substitution", "P5c-structural(Phase 4)", "P6-default")
+        assert (result.prediction, result.phase) == (False, "P5c-structural(Phase 4)")
+        assert "Counterexample" in result.reason
 
 
-class TestPhase6Default:
-    def test_default_false(self, proc: DecisionProcedure):
-        """When no structural rule matches, prediction is FALSE."""
-        result = proc.predict(3, 4)
+class TestStructuralTrue:
+    def test_rewrite_proof_predicts_true(self, make_procedure):
+        result = make_procedure("x ◇ x = x", "(x ◇ x) ◇ x = x").predict(1, 2)
+        assert (result.prediction, result.phase) == (True, "P5b-structural(Phase 6)")
+
+
+class TestUnknownIds:
+    @pytest.mark.parametrize("pair", [(99, 100), (3, 99), (99, 3), (99, 99)])
+    def test_unknown_id_raises(self, proc: DecisionProcedure, pair: tuple[int, int]):
+        with pytest.raises(KeyError, match="99"):
+            proc.predict(*pair)
+
+
+class TestStructuralUnknownFallthrough:
+    """An UNKNOWN from the analyzer falls through to the default."""
+
+    def test_unknown_structural_verdict_falls_through_to_default(self, proc: DecisionProcedure):
+        unknown_result = AnalysisResult(
+            ImplicationVerdict.UNKNOWN, "Phase 8", "Inconclusive — no rule fired"
+        )
+        with mock.patch("decision_procedure.analyze_implication", return_value=unknown_result):
+            # (3, 4) reaches P5bc only if no earlier phase fires; with the
+            # synthetic fixture this is the case.
+            result = proc.predict(3, 4)
+        # Earlier phases may still fire, but if P5bc returns None the
+        # default P6-default must produce the verdict.
         assert result.prediction is False
-        # May be caught by structural analysis (counterexample) or fall to default
-        assert "P5c" in result.phase or "P6" in result.phase
+        assert result.phase == "P6-default"
+
+
+class TestPredictBool:
+    """Coverage: predict_bool one-liner."""
+
+    def test_predict_bool_returns_only_the_prediction(self, proc: DecisionProcedure):
+        # P0-self for (1, 1) returns True regardless of phase metadata.
+        assert proc.predict_bool(1, 1) is True
+        # (3, 4) is FALSE per the synthetic oracle.
+        assert proc.predict_bool(3, 4) is False
 
 
 class TestPhase5cStructuralFalse:
@@ -169,23 +232,27 @@ class TestPhase5cStructuralFalse:
 
     def test_determined_op_disproves(self, proc: DecisionProcedure):
         """
-        Eq4 (x*y=x) determines LP magma; Eq3 (comm) fails in LP → FALSE.
+        Eq4 (x◇y=x) determines LP magma; Eq3 (comm) fails in LP → FALSE.
         This tests the structural delegation path (P5b/P5c) specifically.
+
+        Assert the exact phase string: only one of P5b and P5c is right here (#56).
         """
         result = proc.predict(4, 3)
         assert result.prediction is False
-        # Should be caught by structural analysis, not default
-        assert "P5c" in result.phase or "P5b" in result.phase, (
-            f"Expected structural phase, got: {result.phase}"
+        assert result.phase == "P5c-structural(Phase 5)", (
+            f"P5c with Phase-5 sub-classification (determined operation) expected;"
+            f" got {result.phase!r}."
         )
 
     def test_structural_phase_provides_reason(self, proc: DecisionProcedure):
-        """Structural analysis should explain WHY the implication fails."""
+        """Structural analysis names the determined magma in the reason.
+
+        Every structural failure mentions a projection or a counterexample, so
+        pin the determined-operation wording that Phase 5 emits here (#56).
+        """
         result = proc.predict(4, 3)
-        assert result.reason != ""
-        assert (
-            "left projection" in result.reason.lower() or "counterexample" in result.reason.lower()
-        )
+        assert "left projection" in result.reason.lower()
+        assert "T fails in that magma" in result.reason
 
 
 class TestStructuralFallthrough:
@@ -199,10 +266,41 @@ class TestStructuralFallthrough:
         assert result.prediction is False
 
 
-class TestPredictBool:
-    def test_returns_bool(self, proc: DecisionProcedure):
-        assert proc.predict_bool(2, 2) is True
-        assert proc.predict_bool(1, 3) is False
+class TestPredictLogging:
+    """Pin DEBUG-level logging emission in DecisionProcedure.predict (#50).
+
+    Regression #30 added ``logger.debug`` emission of the deciding phase
+    for every predict call so that error analysis can replay decisions.
+    Without an explicit caplog assertion, a revert of the ``logger.debug``
+    line passes every other test — these tests block that revert.
+    """
+
+    def test_predict_emits_debug_log_with_phase(self, proc: DecisionProcedure, caplog):
+        caplog.set_level(logging.DEBUG, logger="decision_procedure")
+        proc.predict(1, 1)
+        # Pattern: "E1 => E1 : True (P0-self)"
+        assert any(
+            "E1 => E1" in record.message and "P0-self" in record.message
+            for record in caplog.records
+        ), f"Expected debug log mentioning E1 => E1 and P0-self; got: {caplog.text}"
+        debug_records = [r for r in caplog.records if r.levelno == logging.DEBUG]
+        assert len(debug_records) >= 1
+
+    def test_predict_logs_phase_for_each_call(self, proc: DecisionProcedure, caplog):
+        """Every predict call should emit one debug record."""
+        caplog.set_level(logging.DEBUG, logger="decision_procedure")
+        proc.predict(1, 2)
+        proc.predict(2, 3)
+        proc.predict(3, 4)
+        debug_records = [r for r in caplog.records if r.name == "decision_procedure"]
+        assert len(debug_records) == 3
+
+    def test_predict_default_level_does_not_log(self, proc: DecisionProcedure, caplog):
+        """At default WARNING level, debug records are suppressed."""
+        # Default caplog level is WARNING; do not raise it.
+        proc.predict(1, 1)
+        debug_records = [r for r in caplog.records if r.levelno == logging.DEBUG]
+        assert len(debug_records) == 0
 
 
 class TestWithoutOracle:
@@ -214,23 +312,6 @@ class TestWithoutOracle:
         proc = DecisionProcedure(eqs, oracle=None)
         result = proc.predict(3, 3)
         assert result.prediction is True
-
-    def test_evaluate_raises_without_oracle(self, eqs: ETPEquations):
-        proc = DecisionProcedure(eqs, oracle=None)
-        with pytest.raises(ValueError, match="Need oracle"):
-            proc.evaluate()
-
-
-class TestEvaluate:
-    def test_evaluate_returns_metrics(self, proc: DecisionProcedure):
-        result = proc.evaluate()
-        assert "accuracy" in result
-        assert "tp" in result
-        assert "fp" in result
-
-    def test_evaluate_accuracy_positive(self, proc: DecisionProcedure):
-        result = proc.evaluate()
-        assert result["accuracy"] > 0.0
 
 
 class TestPhaseEquivClass:
@@ -299,14 +380,10 @@ class TestPhaseEquivClass:
         result = equiv_proc.predict(3, 3)
         assert result.phase == "P0-self"
 
-    def test_equiv_class_not_used_without_oracle(self, tmp_path: Path):
-        """Without oracle, equiv class phase is skipped."""
-        eq_path = tmp_path / "equations.txt"
-        eq_path.write_text("x = x\nx = y\n", encoding="utf-8")
-        eqs = ETPEquations(eq_path)
-        proc = DecisionProcedure(eqs, oracle=None)
-        result = proc.predict(1, 2)
-        assert result.phase != "P5a-equiv-class"
+    def test_equiv_class_not_used_without_oracle(self, make_procedure):
+        """Without the oracle, comm => left projection needs a counterexample."""
+        proc = make_procedure("x ◇ y = y ◇ x", "x ◇ y = x")
+        assert proc.predict(1, 2).phase == "P5c-structural(Phase 4)"
 
 
 @pytest.mark.slow
@@ -317,26 +394,47 @@ class TestFullMatrixAccuracy:
     """
 
     @pytest.fixture(scope="class")
-    def full_proc(self) -> DecisionProcedure:
+    @classmethod
+    def result(cls) -> EvalResult:
+        """What ``make evaluate-matrix`` reports."""
         eqs_path = DATA_DIR / "equations.txt"
         csv_path = DATA_DIR / "implications.csv"
         if not eqs_path.exists() or not csv_path.exists():
             pytest.skip("Full dataset not available")
-        eqs = ETPEquations(eqs_path)
-        oracle = ImplicationOracle(csv_path)
-        return DecisionProcedure(eqs, oracle)
+        overall, _ = CompetitionEvaluator(
+            str(eqs_path), str(csv_path)
+        ).evaluate_matrix_with_categories()
+        return overall
 
-    def test_accuracy_at_least_90_percent(self, full_proc: DecisionProcedure):
-        """FR-003 requirement: accuracy >= 90% on the full 22M matrix."""
-        result = full_proc.evaluate()
-        accuracy = result["accuracy"]
-        assert accuracy >= 0.90, f"Accuracy {accuracy:.4f} is below 90% threshold"
+    def test_accuracy_at_least_98_percent(self, result: EvalResult):
+        """The threshold of the CI accuracy gate, on every pair."""
+        assert result.accuracy >= 0.98, f"Accuracy {result.accuracy:.4f} is below 98%"
 
-    def test_accuracy_at_least_98_percent(self, full_proc: DecisionProcedure):
-        """Stretch goal: maintain ~98% accuracy after equivalence class addition."""
-        result = full_proc.evaluate()
-        accuracy = result["accuracy"]
-        assert accuracy >= 0.98, f"Accuracy {accuracy:.4f} is below 98% stretch target"
+    def test_every_pair_is_scored_and_no_true_is_wrong(self, result: EvalResult):
+        """TRUE is only answered with a proof, so one false positive is a bug."""
+        assert (result.total, result.fp) == (4694**2, 0)
+
+
+class TestProcedureAndAnalyzerAgree:
+    """Feature: looking a law up by id gives the verdict of analyzing its text."""
+
+    LAWS = ("x = x", "x ◇ y = y ◇ x", "x ◇ y = x", "x ◇ y = z", "x ◇ (y ◇ z) = (x ◇ y) ◇ z")
+
+    @pytest.fixture
+    def laws(self, make_procedure) -> DecisionProcedure:
+        return make_procedure(*self.LAWS, "x ◇ x = x")
+
+    def test_left_projection_implies_idempotence(self, laws: DecisionProcedure):
+        assert laws.predict(3, 6).prediction is True
+
+    def test_new_variable_is_refuted_by_the_determined_operation(self, laws: DecisionProcedure):
+        assert laws.predict(3, 4).phase == "P5c-structural(Phase 5)"
+
+    @pytest.mark.parametrize(("h_id", "t_id"), [(2, 5), (5, 2), (3, 6), (1, 2)])
+    def test_same_verdict(self, laws: DecisionProcedure, h_id: int, t_id: int):
+        h, t = (parse_equation(laws.equations[i].text) for i in (h_id, t_id))
+        expected = analyze_implication(h, t).verdict == ImplicationVerdict.TRUE
+        assert laws.predict_bool(h_id, t_id) == expected
 
 
 @pytest.mark.slow
@@ -347,7 +445,8 @@ class TestCompetitionProblems:
     """
 
     @pytest.fixture(scope="class")
-    def competition_data(self) -> list[dict]:
+    @classmethod
+    def competition_data(cls) -> list[dict]:
         problems_path = DATA_DIR / "competition" / "synthetic_problems.json"
         if not problems_path.exists():
             pytest.skip("Competition data not available")
@@ -355,7 +454,8 @@ class TestCompetitionProblems:
             return json.load(f)
 
     @pytest.fixture(scope="class")
-    def full_proc(self) -> DecisionProcedure:
+    @classmethod
+    def full_proc(cls) -> DecisionProcedure:
         eqs_path = DATA_DIR / "equations.txt"
         csv_path = DATA_DIR / "implications.csv"
         if not eqs_path.exists() or not csv_path.exists():
