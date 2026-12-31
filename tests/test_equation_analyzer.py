@@ -15,6 +15,7 @@ from src.equation_analyzer import (
     CANONICAL_MAGMAS,
     AnalysisResult,
     CounterexampleMagma,
+    Equation,
     ImplicationVerdict,
     NodeType,
     Term,
@@ -169,8 +170,8 @@ class TestTermProperties:
         """
         eq = parse_equation("x * (y * z) = (x * y) * z")
         mapping = {"y": Term(NodeType.VAR, name="x")}
-        result = eq.substitute(mapping)
-        assert str(result) == str(parse_equation("x * (x * z) = (x * x) * z"))
+        result = Equation(eq.lhs.substitute(mapping), eq.rhs.substitute(mapping))
+        assert result == parse_equation("x * (x * z) = (x * x) * z")
 
 
 class TestMagmaEvaluation:

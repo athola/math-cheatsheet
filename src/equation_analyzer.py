@@ -68,9 +68,6 @@ class Equation:
     def variables(self) -> set[str]:
         return self.lhs.variables() | self.rhs.variables()
 
-    def substitute(self, mapping: dict[str, Term]) -> Equation:
-        return Equation(self.lhs.substitute(mapping), self.rhs.substitute(mapping))
-
     def holds_in(self, table: Sequence[Sequence[int]], n: int) -> bool:
         """Check if this equation holds in the magma with n elements."""
         variables = sorted(self.variables())

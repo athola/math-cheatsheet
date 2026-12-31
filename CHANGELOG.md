@@ -209,13 +209,14 @@ Version 0.2.2 was never released, and its changes are included here.
   `tests/test_magma_generation.py`. These are gone:
   - `DecisionProcedure.evaluate` and `ImplicationOracle.accuracy_of`; use
     `make evaluate-matrix`, or
-    `CompetitionEvaluator.evaluate_matrix_with_categories` in Python
+    `CompetitionEvaluator.evaluate_matrix_with_categories` in Python. Running
+    `src/decision_procedure.py` directly no longer prints a score
   - `implies`, `classify`, `get_equation` and `equation_info` of `ETPDataset`;
     use its `oracle` and `equations`
   - `query_raw`, `stats`, `col_true_count` and `equivalence_classes` of
     `ImplicationOracle`
   - `parse_term`, `Term.size`, `total_ops` of both `Equation` classes,
-    `max_depth` of the one in `equation_analyzer`, and
+    `max_depth` and `substitute` of the one in `equation_analyzer`, and
     `Magma.to_dict_operation`
   - `evaluate_equation` and `to_python_magma` in `tla_bridge`
 - The `max_problems` parameter of `evaluate_with_llm`, which repeated the
