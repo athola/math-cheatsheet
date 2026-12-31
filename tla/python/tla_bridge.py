@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """
-TLA+ Bridge for Automated Counterexample Generation
-
-This module provides Python integration with TLA+ model checker
-for automated counterexample finding in finite magmas.
+Enumerate small magmas and run the TLA+ model checker from Python.
 
 When the compiled Rust extension `magma_core` is available, generation
 and property checks run 20-60x faster. Falls back to pure Python otherwise.
@@ -19,8 +16,7 @@ from pathlib import Path
 from typing import Any
 
 # Requires PYTHONPATH=src:tla/python (set by Makefile)
-from data_models import Counterexample, Magma
-from equation_analyzer import parse_equation
+from data_models import Magma
 
 _logger = logging.getLogger(__name__)
 
@@ -32,9 +28,6 @@ except ImportError:
         "magma_core Rust extension not available; falling back to pure Python "
         "(20-60x slower). Build with: cd rust && maturin develop --release"
     )
-
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-_ETP_EQUATIONS_PATH = _PROJECT_ROOT / "research" / "data" / "etp" / "equations.txt"
 
 # Largest carrier generate_all_magmas can enumerate: size 4 has 4^16 (about 4.3
 # billion) operations, too many to hold as objects in either backend.
@@ -86,95 +79,6 @@ def generate_all_magmas(size: int) -> tuple:
         magmas.append(Magma(size=size, operation=table))
 
     return tuple(magmas)
-
-
-def to_python_magma(magma) -> Magma:
-    """Convert a Rust Magma to a data_models.Magma (for serialization methods)."""
-    if isinstance(magma, Magma):
-        return magma
-    return Magma(
-        size=magma.size,
-        operation=[list(row) for row in magma.operation],
-    )
-
-
-def evaluate_equation(magma: Magma, equation: str, assignment: dict[str, int]) -> bool:
-    """Evaluate an equation in a magma given a specific variable assignment.
-
-    Args:
-        magma: The finite magma to evaluate in.
-        equation: Equation string in the form "LHS = RHS", e.g. "x ◇ y = y ◇ x".
-                  Accepts both ◇ and * as the binary operation symbol.
-        assignment: Map from variable names to carrier elements, e.g. {"x": 0, "y": 1}.
-
-    Returns:
-        True if LHS and RHS evaluate to the same element under the assignment.
-    """
-    eq = parse_equation(equation)
-    required = eq.lhs.variables() | eq.rhs.variables()
-    missing = required - set(assignment)
-    if missing:
-        raise ValueError(
-            f"Assignment missing variable(s) {sorted(missing)}; required: {sorted(required)}"
-        )
-    lhs_val = eq.lhs.evaluate(magma.operation, assignment)
-    rhs_val = eq.rhs.evaluate(magma.operation, assignment)
-    return lhs_val == rhs_val
-
-
-def search_counterexample(
-    equations_holding: list[int], equation_to_test: int, max_size: int = MAX_EXHAUSTIVE_SIZE
-) -> Counterexample | None:
-    """Search for a magma where all ``equations_holding`` hold but ``equation_to_test`` does not.
-
-    Equations are identified by their 1-based line number in the ETP equations.txt file.
-    Searches exhaustively over magmas of size 2 up to ``max_size``. Size 1 is skipped
-    because every equation holds there.
-
-    Args:
-        equations_holding: List of ETP equation IDs that must hold in the witness magma.
-        equation_to_test: ETP equation ID that must *not* hold in the witness magma.
-        max_size: Maximum magma carrier size to search, at most ``MAX_EXHAUSTIVE_SIZE``.
-
-    Returns:
-        A Counterexample if a witness is found, or None if none exists up to max_size.
-
-    Raises:
-        ValueError: If any equation ID is out of range for equations.txt, or
-            ``max_size`` is too large to search exhaustively.
-        FileNotFoundError: If equations.txt is missing.
-    """
-    # None means "searched and found nothing", so refuse a size that would
-    # not be searched instead of quietly stopping earlier.
-    if max_size > MAX_EXHAUSTIVE_SIZE:
-        raise ValueError(
-            f"max_size={max_size} too large for exhaustive search (max {MAX_EXHAUSTIVE_SIZE})"
-        )
-
-    lines = _ETP_EQUATIONS_PATH.read_text(encoding="utf-8").splitlines()
-    total_equations = len(lines)
-
-    def _load(eq_id: int):
-        if eq_id < 1 or eq_id > total_equations:
-            raise ValueError(f"Equation ID {eq_id} out of range 1-{total_equations}")
-        return parse_equation(lines[eq_id - 1].strip())
-
-    premises = [_load(eid) for eid in equations_holding]
-    target = _load(equation_to_test)
-
-    for size in range(2, max_size + 1):
-        for magma_obj in generate_all_magmas(size):
-            m = to_python_magma(magma_obj)
-            table = m.operation
-            if all(p.holds_in(table, size) for p in premises) and not target.holds_in(table, size):
-                premise_id = equations_holding[0] if len(equations_holding) == 1 else -1
-                return Counterexample(
-                    premise_id=premise_id,
-                    conclusion_id=equation_to_test,
-                    magma=m,
-                )
-
-    return None
 
 
 class TLAModelChecker:
