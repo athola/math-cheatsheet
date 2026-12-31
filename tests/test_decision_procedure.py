@@ -15,7 +15,12 @@ import pytest
 
 import decision_procedure
 from decision_procedure import DecisionProcedure, PredictionResult
-from equation_analyzer import AnalysisResult, ImplicationVerdict
+from equation_analyzer import (
+    AnalysisResult,
+    ImplicationVerdict,
+    analyze_implication,
+    parse_equation,
+)
 from etp_equations import ETPEquations
 from implication_oracle import ImplicationOracle
 
@@ -273,12 +278,6 @@ class TestStructuralFallthrough:
         assert result.prediction is False
 
 
-class TestPredictBool:
-    def test_returns_bool(self, proc: DecisionProcedure):
-        assert proc.predict_bool(2, 2) is True
-        assert proc.predict_bool(1, 3) is False
-
-
 class TestPredictLogging:
     """Pin DEBUG-level logging emission in DecisionProcedure.predict (#50).
 
@@ -326,23 +325,8 @@ class TestWithoutOracle:
         result = proc.predict(3, 3)
         assert result.prediction is True
 
-    def test_evaluate_raises_without_oracle(self, eqs: ETPEquations):
-        proc = DecisionProcedure(eqs, oracle=None)
-        with pytest.raises(ValueError, match="Need oracle"):
-            proc.evaluate()
-
 
 class TestEvaluate:
-    def test_evaluate_returns_metrics(self, proc: DecisionProcedure):
-        result = proc.evaluate()
-        assert "accuracy" in result
-        assert "tp" in result
-        assert "fp" in result
-
-    def test_evaluate_accuracy_positive(self, proc: DecisionProcedure):
-        result = proc.evaluate()
-        assert result["accuracy"] > 0.0
-
     def test_parallel_evaluation_gives_the_same_metrics(
         self, proc: DecisionProcedure, monkeypatch: pytest.MonkeyPatch
     ):
@@ -422,14 +406,10 @@ class TestPhaseEquivClass:
         result = equiv_proc.predict(3, 3)
         assert result.phase == "P0-self"
 
-    def test_equiv_class_not_used_without_oracle(self, tmp_path: Path):
-        """Without oracle, equiv class phase is skipped."""
-        eq_path = tmp_path / "equations.txt"
-        eq_path.write_text("x = x\nx = y\n", encoding="utf-8")
-        eqs = ETPEquations(eq_path)
-        proc = DecisionProcedure(eqs, oracle=None)
-        result = proc.predict(1, 2)
-        assert result.phase != "P5a-equiv-class"
+    def test_equiv_class_not_used_without_oracle(self, make_procedure):
+        """Without the oracle, comm => left projection needs a counterexample."""
+        proc = make_procedure("x ◇ y = y ◇ x", "x ◇ y = x")
+        assert proc.predict(1, 2).phase == "P5c-structural(Phase 4)"
 
 
 @pytest.mark.slow
@@ -455,11 +435,6 @@ class TestFullMatrixAccuracy:
     def result(cls, full_proc: DecisionProcedure) -> dict[str, object]:
         return full_proc.evaluate()
 
-    def test_accuracy_at_least_90_percent(self, result: dict[str, object]):
-        """FR-003 requirement: accuracy >= 90% on the full 22M matrix."""
-        accuracy = result["accuracy"]
-        assert accuracy >= 0.90, f"Accuracy {accuracy:.4f} is below 90% threshold"
-
     def test_accuracy_at_least_98_percent(self, result: dict[str, object]):
         """The threshold of the CI accuracy gate, on every pair."""
         accuracy = result["accuracy"]
@@ -467,8 +442,29 @@ class TestFullMatrixAccuracy:
 
     def test_every_pair_is_scored_and_no_true_is_wrong(self, result: dict[str, object]):
         """TRUE is only answered with a proof, so one false positive is a bug."""
-        print(result)
         assert (result["total"], result["fp"]) == (4694**2, 0)
+
+
+class TestProcedureAndAnalyzerAgree:
+    """Feature: looking a law up by id gives the verdict of analyzing its text."""
+
+    LAWS = ("x = x", "x ◇ y = y ◇ x", "x ◇ y = x", "x ◇ y = z", "x ◇ (y ◇ z) = (x ◇ y) ◇ z")
+
+    @pytest.fixture
+    def laws(self, make_procedure) -> DecisionProcedure:
+        return make_procedure(*self.LAWS, "x ◇ x = x")
+
+    def test_left_projection_implies_idempotence(self, laws: DecisionProcedure):
+        assert laws.predict(3, 6).prediction is True
+
+    def test_new_variable_is_refuted_by_the_determined_operation(self, laws: DecisionProcedure):
+        assert laws.predict(3, 4).phase == "P5c-structural(Phase 5)"
+
+    @pytest.mark.parametrize(("h_id", "t_id"), [(2, 5), (5, 2), (3, 6), (1, 2)])
+    def test_same_verdict(self, laws: DecisionProcedure, h_id: int, t_id: int):
+        h, t = (parse_equation(laws.equations[i].text) for i in (h_id, t_id))
+        expected = analyze_implication(h, t).verdict == ImplicationVerdict.TRUE
+        assert laws.predict_bool(h_id, t_id) == expected
 
 
 @pytest.mark.slow

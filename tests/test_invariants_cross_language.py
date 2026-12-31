@@ -203,6 +203,7 @@ class TestCounterexampleValidity:
             "idempotent": lambda m: m.is_idempotent(),
         }
 
+        assert counterexamples
         for m in counterexamples:
             assert checker[premise](m), f"Counterexample doesn't satisfy premise '{premise}'"
             assert not checker[conclusion](m), f"Counterexample satisfies conclusion '{conclusion}'"
@@ -291,6 +292,7 @@ class TestFilterConsistency:
             "idempotent": lambda m: m.is_idempotent(),
         }
 
+        assert results
         for m in results:
             for req in required:
                 assert checker[req](m), f"Required '{req}' not satisfied"

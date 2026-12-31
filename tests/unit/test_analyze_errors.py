@@ -22,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"
 from analyze_errors import (  # noqa: E402
     ErrorAnalyzer,
     ErrorRecord,
-    ErrorReport,
     _suggestion_for_phase,
     main,
 )
@@ -179,68 +178,23 @@ class TestErrorCollection:
     """Feature: collect_errors returns only genuine misclassifications."""
 
     @pytest.mark.unit
-    def test_collect_errors_returns_list(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Basic call returns a list
-        Given a configured analyzer
-        When collect_errors() is called
-        Then a list is returned
-        """
-        assert isinstance(analyzer.collect_errors(), list)
+    def test_finds_exactly_the_wrong_predictions(self, analyzer: ErrorAnalyzer):
+        """E5 (x*y = z) forces one element, so it implies E3 and E4; the matrix denies both."""
+        found = [
+            (e.h_id, e.t_id, e.error_type, e.predicted, e.actual) for e in analyzer.collect_errors()
+        ]
+        assert found == [(5, 3, "FP", True, False), (5, 4, "FP", True, False)]
 
-    @pytest.mark.unit
-    def test_all_errors_are_genuine_misclassifications(
-        self, analyzer: ErrorAnalyzer, oracle: ImplicationOracle, proc: DecisionProcedure
-    ):
-        """
-        Scenario: Every record represents a real mismatch
-        Given collected errors
-        When we re-query oracle and proc for each error pair
-        Then predicted != actual for every record
-        """
-        for err in analyzer.collect_errors():
-            actual = oracle.query(err.h_id, err.t_id)
-            predicted = proc.predict_bool(err.h_id, err.t_id)
-            assert predicted != actual
 
-    @pytest.mark.unit
-    def test_fp_and_fn_classified_correctly(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: FP = predicted True but actual False; FN = opposite
-        Given collected errors
-        When I inspect error_type
-        Then FP has predicted=True, actual=False and FN has the reverse
-        """
-        for err in analyzer.collect_errors():
-            if err.error_type == "FP":
-                assert err.predicted is True and err.actual is False
-            else:
-                assert err.predicted is False and err.actual is True
+def _error(phase: str, h_id: int, error_type: str = "FN") -> ErrorRecord:
+    predicted = error_type == "FP"
+    return ErrorRecord(h_id, 9, predicted, not predicted, phase, error_type, 1, 1, 2, 2, False)
 
-    @pytest.mark.unit
-    def test_no_self_implication_errors(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Self-implication (H=T) is never misclassified
-        Given collected errors
-        When I check h_id == t_id
-        Then no such pairs exist
-        """
-        for err in analyzer.collect_errors():
-            assert err.h_id != err.t_id
 
-    @pytest.mark.unit
-    def test_structural_features_non_negative(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Depth and var counts are populated from the equations file
-        Given collected errors
-        When I inspect h_depth, t_depth, h_vars, t_vars
-        Then all values are non-negative
-        """
-        for err in analyzer.collect_errors():
-            assert err.h_depth >= 0
-            assert err.t_depth >= 0
-            assert err.h_vars >= 1
-            assert err.t_vars >= 1
+@pytest.fixture
+def mixed_errors() -> list[ErrorRecord]:
+    """One P2 false positive, then two P6 false negatives."""
+    return [_error("P2-collapse", 1, "FP"), _error("P6-default", 2), _error("P6-default", 3)]
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -249,43 +203,12 @@ class TestErrorCollection:
 
 
 class TestGrouping:
-    """Feature: group_errors aggregates errors by a named field."""
+    """Feature: errors are grouped with the largest group first."""
 
     @pytest.mark.unit
-    def test_group_by_error_type_keys(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Group by error_type produces only FP/FN keys
-        Given collected errors
-        When grouped by 'error_type'
-        Then all keys are 'FP' or 'FN'
-        """
-        grouped = analyzer.group_errors(analyzer.collect_errors(), "error_type")
-        assert all(k in ("FP", "FN") for k in grouped)
-
-    @pytest.mark.unit
-    def test_group_counts_sum_to_total(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Group totals equal overall error count
-        Given grouped errors
-        When I sum all group sizes
-        Then the total equals len(collect_errors())
-        """
-        errors = analyzer.collect_errors()
-        grouped = analyzer.group_errors(errors, "error_type")
-        assert sum(len(v) for v in grouped.values()) == len(errors)
-
-    @pytest.mark.unit
-    def test_groups_sorted_by_count_descending(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Groups are returned largest-first
-        Given errors grouped by phase
-        When I read the group sizes in order
-        Then they are non-increasing
-        """
-        errors = analyzer.collect_errors()
-        grouped = analyzer.group_errors(errors, "phase")
-        counts = [len(v) for v in grouped.values()]
-        assert counts == sorted(counts, reverse=True)
+    def test_largest_phase_comes_first(self, analyzer: ErrorAnalyzer, mixed_errors):
+        grouped = analyzer.group_errors(mixed_errors, "phase")
+        assert [(k, len(v)) for k, v in grouped.items()] == [("P6-default", 2), ("P2-collapse", 1)]
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -294,44 +217,21 @@ class TestGrouping:
 
 
 class TestTopPatterns:
-    """Feature: top_patterns identifies the highest-frequency error buckets."""
+    """Feature: top_patterns identifies the most frequent kinds of error."""
 
     @pytest.mark.unit
-    def test_returns_at_most_n_patterns(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Limit output to n patterns
-        Given errors with several distinct buckets
-        When top_patterns(errors, n=3) is called
-        Then at most 3 patterns are returned
-        """
-        errors = analyzer.collect_errors()
-        assert len(analyzer.top_patterns(errors, n=3)) <= 3
+    def test_most_frequent_pattern_comes_first(self, analyzer: ErrorAnalyzer, mixed_errors):
+        patterns = analyzer.top_patterns(mixed_errors)
+        assert [(p["bucket"]["phase"], p["count"], p["pct_of_total"]) for p in patterns] == [
+            ("P6-default", 2, 66.67),
+            ("P2-collapse", 1, 33.33),
+        ]
+        assert patterns[0]["example"] == {"h_id": 2, "t_id": 9}
 
     @pytest.mark.unit
-    def test_pattern_has_required_fields(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Each pattern dict has the expected shape
-        Given at least one error
-        When top_patterns is called
-        Then every pattern has count, pct_of_total, example, bucket keys
-        """
-        errors = analyzer.collect_errors()
-        if not errors:
-            pytest.skip("No errors in this fixture")
-        for p in analyzer.top_patterns(errors, n=10):
-            assert {"count", "pct_of_total", "example", "bucket"} <= p.keys()
-
-    @pytest.mark.unit
-    def test_patterns_sorted_descending_by_count(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: Patterns are returned largest-first
-        Given collected errors
-        When top_patterns is called
-        Then counts are non-increasing
-        """
-        errors = analyzer.collect_errors()
-        counts = [p["count"] for p in analyzer.top_patterns(errors, n=10)]
-        assert counts == sorted(counts, reverse=True)
+    def test_n_limits_the_patterns(self, analyzer: ErrorAnalyzer, mixed_errors):
+        patterns = analyzer.top_patterns(mixed_errors, n=1)
+        assert [p["bucket"]["phase"] for p in patterns] == ["P6-default"]
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -343,25 +243,15 @@ class TestReportGeneration:
     """Feature: generate_report produces a structured ErrorReport."""
 
     @pytest.mark.unit
-    def test_returns_error_report_instance(self, analyzer: ErrorAnalyzer):
-        """
-        Scenario: generate_report returns an ErrorReport
-        Given a configured analyzer
-        When generate_report() is called
-        Then an ErrorReport is returned
-        """
-        assert isinstance(analyzer.generate_report(), ErrorReport)
-
-    @pytest.mark.unit
     def test_fp_plus_fn_equals_total_errors(self, analyzer: ErrorAnalyzer):
         """
-        Scenario: FP + FN counts must equal total_errors
+        Scenario: Both errors of the fixture are false positives
         Given a generated report
         When I inspect fp_count and fn_count
-        Then fp_count + fn_count == total_errors
+        Then they are 2 and 0, and add up to total_errors
         """
         r = analyzer.generate_report()
-        assert r.fp_count + r.fn_count == r.total_errors
+        assert (r.fp_count, r.fn_count, r.total_errors) == (2, 0, 2)
 
     @pytest.mark.unit
     def test_to_dict_has_required_sections(self, analyzer: ErrorAnalyzer):
@@ -391,9 +281,9 @@ class TestReportGeneration:
         Scenario: Sampling caps the total_pairs in the report
         Given a sample of 10
         When generate_report(sample=10) is called
-        Then total_pairs is at most 10
+        Then total_pairs is 10
         """
-        assert analyzer.generate_report(sample=10).total_pairs <= 10
+        assert analyzer.generate_report(sample=10).total_pairs == 10
 
     @pytest.mark.unit
     def test_oversized_sample_reports_pairs_actually_scored(self, analyzer: ErrorAnalyzer):

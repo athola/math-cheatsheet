@@ -9,6 +9,7 @@ Feature: TLA+ bridge utilities for equation evaluation and counterexample search
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -349,6 +350,19 @@ class TestTLAModelCheckerCheckProperty:
             with patch("subprocess.run", return_value=proc):
                 with pytest.raises(RuntimeError, match="could not check TypeOK"):
                     checker.check_property("Magma", "TypeOK", {})
+
+    @pytest.mark.unit
+    def test_timeout_is_not_a_violation(self, tmp_path):
+        """Given TLC never finishes, When checked, Then RuntimeError names the module."""
+        (tmp_path / "Magma.tla").write_text("---- MODULE Magma ----\n====\n")
+        checker = TLAModelChecker(tla_dir=str(tmp_path))
+        jar = Path("/fake/tla2tools.jar")
+        with (
+            patch.object(TLAModelChecker, "_find_tla_tools", return_value=jar),
+            patch("subprocess.run", side_effect=subprocess.TimeoutExpired("java", 120)),
+            pytest.raises(RuntimeError, match="timed out after 120s for module Magma"),
+        ):
+            checker.check_property("Magma", "TypeOK", {})
 
 
 _REPO_SPECS = Path(__file__).resolve().parent.parent / "tla" / "MagmaSpecifications"

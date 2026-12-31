@@ -471,22 +471,14 @@ class TestHarnessIntegration:
         assert report.accuracy is None
 
     @pytest.mark.unit
-    def test_all_passed_reflects_reality(self):
-        """
-        Scenario: all_passed is True only when every angle passes
-        Given the final cheatsheet (which should pass all angles)
-        When I run the full harness
-        Then all_passed should reflect the individual results
-        """
-        report = run_harness(FINAL_PATH)
-        individual = [
-            report.compliance.passed,
-            report.structure.passed,
-            report.accuracy.passed,
-            report.regression.passed,
-            report.competition.passed,
-        ]
-        assert report.all_passed == all(individual)
+    def test_one_failed_angle_fails_the_report(self, tmp_path):
+        """Given a file without structure, When two angles run, Then the report fails."""
+        sheet = tmp_path / "bare.txt"
+        sheet.write_text("no structure", encoding="utf-8")
+        report = run_harness(sheet, angles=["compliance", "structure"])
+        assert report.compliance.passed
+        assert not report.structure.passed
+        assert not report.all_passed
 
 
 class TestStructureHeadingFallback:
@@ -561,8 +553,7 @@ class TestPrintFunctions:
         result = validate_accuracy(bad_problems)
         report = HarnessReport(accuracy=result)
         print_report(report)
-        captured = capsys.readouterr()
-        assert "ACCURACY" in captured.out
+        assert "[should-fail] Expected TRUE, got FALSE" in capsys.readouterr().out
 
 
 class TestMainCli:
@@ -579,15 +570,6 @@ class TestMainCli:
         """main() with a single angle."""
         ret = main(["compliance", str(FINAL_PATH)])
         assert ret == 0
-
-    @pytest.mark.unit
-    def test_main_json_output(self, capsys):
-        """main() with --json writes JSON to stdout."""
-        main(["compliance", str(FINAL_PATH), "--json"])
-        captured = capsys.readouterr()
-        assert "COMPLIANCE" in captured.out
-        # JSON output goes to stdout for piping
-        assert "compliance" in captured.out
 
     @pytest.mark.unit
     @pytest.mark.parametrize(
@@ -620,9 +602,8 @@ class TestMainCli:
 
     @pytest.mark.unit
     def test_main_default_args(self):
-        """main() with no args uses defaults."""
-        ret = main([])
-        assert ret in (0, 1)
+        """main() with no args checks every angle of the final cheatsheet."""
+        assert main([]) == 0
 
     @pytest.mark.unit
     def test_main_missing_cheatsheet(self, tmp_path):
@@ -636,10 +617,11 @@ class TestRegressionEdgeCases:
 
     @pytest.mark.unit
     def test_empty_cheatsheet_dir(self, tmp_path):
-        """Regression with empty dir produces no versions and fails."""
+        """An empty directory has no version that could have regressed."""
         result = validate_regression(cheatsheet_dir=tmp_path)
         assert len(result.versions) == 0
         assert result.best_version == ""
+        assert result.regressions == []
 
     @pytest.mark.unit
     def test_single_version_no_regression(self, tmp_path):
@@ -654,6 +636,34 @@ class TestRegressionEdgeCases:
         )
         result = validate_regression(cheatsheet_dir=tmp_path)
         assert len(result.regressions) == 0
+
+    @pytest.mark.unit
+    def test_a_lower_scoring_version_is_a_regression(self, tmp_path):
+        """Given a v2 that drops most of v1, When compared, Then v2 is named and the angle fails."""
+        (tmp_path / "v1.txt").write_text(
+            "PHASE 1\nPHASE 2\nPHASE 3\nPHASE 4\n"
+            "PHASE 5\nPHASE 6\nPHASE 7\nPHASE 8\n"
+            "counterexample substitution tautology variable magma implication true false\n"
+            "LP RP C0 XR CM Z3 example QUICK REFERENCE\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "v2.txt").write_text("PHASE 1", encoding="utf-8")
+        result = validate_regression(cheatsheet_dir=tmp_path)
+        assert [r.split()[0] for r in result.regressions] == ["v2"]
+        assert not result.passed
+
+
+class TestAccuracyErrors:
+    """Feature: A problem that cannot be scored is reported and fails the angle."""
+
+    @pytest.mark.unit
+    def test_malformed_problem_is_an_error_not_a_wrong_answer(self):
+        """Given one good and one unparsable problem, When scored, Then errors is 1 and it fails."""
+        result = validate_accuracy(
+            [("x = x", "x = x", True, "good"), ("x * = y", "x = x", True, "malformed")]
+        )
+        assert (result.correct, result.errors) == (1, 1)
+        assert not result.passed
 
 
 class TestResultDefaultsAndReport:

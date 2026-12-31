@@ -9,8 +9,8 @@ Organized by BDD scenarios:
 """
 
 import pytest
-from hypothesis import given, note, settings
-from strategies import magmas, size_two_magmas, small_magmas
+from hypothesis import given
+from strategies import magmas, small_magmas
 
 from data_models import Magma
 
@@ -64,6 +64,7 @@ class TestIdentityUniqueness:
                 identities.append(e)
 
         assert len(identities) <= 1, f"Multiple identities found: {identities}"
+        assert m.has_identity() == (identities[0] if identities else None)
 
     @given(m=magmas())
     def test_has_identity_returns_unique_element(self, m: Magma):
@@ -136,29 +137,6 @@ class TestAssociativityCompleteness:
 # Then: Each property combination is independently achievable
 
 
-@pytest.mark.property
-class TestPropertyIndependence:
-    """Scenario: No unintended property entailments in size-2 magmas."""
-
-    @given(m=size_two_magmas())
-    @settings(max_examples=50)
-    def test_properties_are_independent_claims(self, m: Magma):
-        """Record property combinations to verify independence.
-
-        This test documents which combinations exist rather than
-        asserting a specific relationship — the invariant is that
-        is_associative() and is_commutative() don't always agree.
-        """
-        assoc = m.is_associative()
-        comm = m.is_commutative()
-        # The key invariant: these are NOT the same predicate
-        # (there exist magmas where one holds but not the other)
-        note(f"assoc={assoc}, comm={comm}")
-        # Verify that properties return booleans (type invariant)
-        assert isinstance(assoc, bool), f"is_associative() returned {type(assoc)}"
-        assert isinstance(comm, bool), f"is_commutative() returned {type(comm)}"
-
-
 # ── Feature: Serialization roundtrip ────────────────────────────
 # Given: ANY finite magma M
 # Then: from_dict(to_dict(M)) reconstructs M exactly
@@ -206,11 +184,6 @@ class TestSerializationRoundtrip:
 @pytest.mark.property
 class TestTLAConversion:
     """Scenario: TLA+ output is stable and well-formed."""
-
-    @given(m=magmas(max_size=3))
-    def test_tla_deterministic(self, m: Magma):
-        """Calling to_tla() twice gives identical output."""
-        assert m.to_tla() == m.to_tla()
 
     @given(m=magmas(max_size=3))
     def test_tla_contains_all_entries(self, m: Magma):

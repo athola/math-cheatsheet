@@ -108,11 +108,10 @@ class DecisionProcedure:
     def predict(self, h_id: int, t_id: int) -> PredictionResult:
         """Run the full decision procedure.
 
-         Raises ``KeyError`` if either id is not in the equation catalog.
+        Raises ``KeyError`` if either id is not in the equation catalog.
 
-         Logs the deciding phase at ``DEBUG`` level for every call
-        . Enable via ``logging.getLogger('decision_procedure')
-         .setLevel(logging.DEBUG)``.
+        Logs the deciding phase at ``DEBUG`` level for every call. Enable via
+        ``logging.getLogger("decision_procedure").setLevel(logging.DEBUG)``.
         """
         unknown = [eq_id for eq_id in (h_id, t_id) if eq_id not in self.equations]
         if unknown:

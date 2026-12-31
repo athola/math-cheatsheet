@@ -50,10 +50,10 @@ class TestMagma:
         idem = Magma(size=1, operation=[[0]])
         assert idem.is_idempotent() is True
 
-    def test_cayley_table_str(self, xor_magma):
-        s = xor_magma.cayley_table_str()
-        assert "0" in s
-        assert "1" in s
+    def test_cayley_table_str(self):
+        """Rows are the left operand: 0*1 = 1 but 1*0 = 0."""
+        table = Magma(size=2, operation=[[0, 1], [0, 0]]).cayley_table_str()
+        assert table == "   0 1\n  -----\n0| 0 1\n1| 0 0\n"
 
     def test_to_dict_operation(self, xor_magma):
         d = xor_magma.to_dict_operation()

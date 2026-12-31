@@ -24,7 +24,6 @@ import pytest
 from equation_analyzer import (
     ALL_SIZE_2_MAGMAS,
     Equation,
-    ImplicationVerdict,
     analyze_implication,
     parse_equation,
 )
@@ -53,24 +52,6 @@ class TestPhase4bUsesCache:
         assert first.phase == "Phase 4b"
         with mock.patch.object(Equation, "holds_in", side_effect=AssertionError("evaluated")):
             assert analyze_implication(h, t) == first
-
-
-class TestPhase4bRegression:
-    """Pre-#34 behaviour on known pairs must be preserved."""
-
-    @pytest.mark.unit
-    def test_commutativity_not_implies_associativity(self):
-        h = parse_equation("x * y = y * x")
-        t = parse_equation("(x * y) * z = x * (y * z)")
-        result = analyze_implication(h, t)
-        assert result.verdict == ImplicationVerdict.FALSE
-
-    @pytest.mark.unit
-    def test_idempotence_with_rewrite_is_true(self):
-        h = parse_equation("x = x * x")
-        t = parse_equation("x = (x * x) * x")
-        result = analyze_implication(h, t)
-        assert result.verdict == ImplicationVerdict.TRUE
 
 
 class TestModelsAreReleased:

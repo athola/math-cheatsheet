@@ -342,17 +342,12 @@ class TestSummaryReport:
 class TestToolDiscovery:
     """Feature: Locate tla2tools.jar in standard locations."""
 
-    @pytest.mark.unit
-    def test_finds_jar_in_project_tools_dir(self):
-        """
-        Scenario: tla2tools.jar exists in project tla/tools/ directory
-        Given tla2tools.jar is at tla/tools/tla2tools.jar
-        When find_tla_tools is called
-        Then it should return that path
-        """
-        with patch.object(Path, "exists", return_value=True):
-            result = find_tla_tools()
-        assert result is not None
+    def test_finds_jar_in_project_tools_dir(self, tmp_path, monkeypatch):
+        """Given the jar in tla/tools/, When searched for, Then that path is returned."""
+        jar = tmp_path / "tla2tools.jar"
+        jar.touch()
+        monkeypatch.setattr(run_tla_checks, "TOOLS_JAR", jar)
+        assert find_tla_tools() == jar
 
     @pytest.mark.unit
     def test_returns_none_when_not_found(self):

@@ -98,10 +98,6 @@ class TestGenerateAllMagmas:
         with pytest.raises(ValueError, match="too large"):
             magma_core.generate_all_magmas(5)
 
-    def test_returns_list(self):
-        magmas = magma_core.generate_all_magmas(2)
-        assert isinstance(magmas, list)
-
 
 class TestCountProperties:
     def test_size_2(self):
@@ -176,18 +172,21 @@ class TestFindCounterexamples:
     def test_idempotent_not_implies_commutative(self):
         results = magma_core.find_counterexamples("idempotent", "commutative", 3, 10)
         assert len(results) > 0
+        for m in results:
+            assert m.is_idempotent() is True
+            assert m.is_commutative() is False
 
     def test_limit_respected(self):
         results = magma_core.find_counterexamples("commutative", "associative", 3, 3)
-        assert len(results) <= 3
+        assert len(results) == 3
 
     def test_unknown_property_raises(self):
         with pytest.raises(ValueError, match="Unknown property"):
             magma_core.find_counterexamples("unknown", "associative", 2, 1)
 
 
-class TestRustMatchesPython:
-    """Cross-validate Rust results against the known Python results from test_data_models."""
+class TestKnownMagmas:
+    """The properties of well-known magmas."""
 
     def test_xor_matches(self):
         m = magma_core.Magma(2, [[0, 1], [1, 0]])
@@ -348,7 +347,7 @@ class TestFilterMagmas:
 
     def test_limit_respected(self):
         results = magma_core.filter_magmas(["commutative"], [], 3, 5)
-        assert len(results) <= 5
+        assert len(results) == 5
 
     def test_unknown_required_raises(self):
         with pytest.raises(ValueError, match="Unknown property"):

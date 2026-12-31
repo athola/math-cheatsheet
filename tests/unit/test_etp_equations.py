@@ -9,7 +9,7 @@ import pytest
 from etp_equations import Equation, ETPDataset, ETPEquations, op, parse_equation, var
 
 # ---------------------------------------------------------------------------
-# Existing tests (unchanged)
+# Loading and lookup
 # ---------------------------------------------------------------------------
 
 
@@ -181,13 +181,12 @@ class TestETPLoaderErrorAggregation:
     def test_blank_lines_are_skipped(self, tmp_path):
         """Blank lines are ignored but still count towards the equation number.
 
-        Two real equations with three blank lines interspersed should
-        produce exactly two parsed entries.
+        The equations on lines 2 and 4 get the ids 2 and 4.
         """
         eq_path = tmp_path / "equations.txt"
         eq_path.write_text("\nx = x\n\nx ◇ y = y ◇ x\n\n", encoding="utf-8")
         loaded = ETPEquations(eq_path)
-        assert len(loaded) == 2
+        assert list(loaded.ids()) == [2, 4]
 
 
 class TestCollapseWithTheVariableOnTheRight:
@@ -301,7 +300,7 @@ class TestETPDatasetUnifiedQueries:
 
 
 # ---------------------------------------------------------------------------
-# New tests for classification
+# Classification
 # ---------------------------------------------------------------------------
 
 
@@ -382,7 +381,7 @@ class TestETPClassifyStructural:
 
 
 # ---------------------------------------------------------------------------
-# New tests for query timing
+# Query timing
 # ---------------------------------------------------------------------------
 
 
@@ -428,7 +427,7 @@ class TestQueryTiming:
 
 
 # ---------------------------------------------------------------------------
-# New tests for edge cases
+# Edge cases
 # ---------------------------------------------------------------------------
 
 
@@ -487,7 +486,7 @@ class TestEdgeCases:
 
 
 # ---------------------------------------------------------------------------
-# New tests for ETPDataset (unified query interface)
+# ETPDataset (unified query interface)
 # ---------------------------------------------------------------------------
 
 
@@ -576,11 +575,3 @@ class TestOracleClassificationCompleteness:
             categories_seen.add(oracle.classify(eq_id))
         expected = {"collapse", "tautology", "weak", "mid", "strong"}
         assert categories_seen == expected, f"Missing: {expected - categories_seen}"
-
-    @pytest.mark.unit
-    def test_every_equation_classified(self, oracle):
-        """Every equation gets a valid classification."""
-        valid = {"collapse", "tautology", "weak", "mid", "strong"}
-        for eq_id in range(1, oracle.num_equations + 1):
-            cls = oracle.classify(eq_id)
-            assert cls in valid, f"E{eq_id} got unexpected class: {cls}"

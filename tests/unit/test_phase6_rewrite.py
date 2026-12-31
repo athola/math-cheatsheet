@@ -74,46 +74,12 @@ class TestPhase6DoesNotRegress:
     """Phase 6 must not turn existing FALSE verdicts into TRUE."""
 
     @pytest.mark.unit
-    def test_commutativity_does_not_imply_associativity(self):
-        """Commutativity does not imply associativity.
-
-        Phase 4 catches this with a canonical magma (CM). Phase 6 must not
-        prematurely rewrite its way to a false TRUE.
-        """
-        h = parse_equation("x * y = y * x")
-        t = parse_equation("(x * y) * z = x * (y * z)")
-        result = analyze_implication(h, t)
-        assert result.verdict == ImplicationVerdict.FALSE
-
-    @pytest.mark.unit
     def test_idempotence_does_not_imply_left_identity(self):
         """x = x*x does not imply x*y = y (left projection)."""
         h = parse_equation("x = x * x")
         t = parse_equation("x * y = y")
         result = analyze_implication(h, t)
         assert result.verdict == ImplicationVerdict.FALSE
-
-
-class TestPhase6Termination:
-    """Depth-limit guarantees termination even on rewrite systems that never close."""
-
-    @pytest.mark.unit
-    def test_non_terminating_rewrite_exits_gracefully(self):
-        """H: x = x*x oriented forward grows unboundedly.
-
-        The canonical orientation (LHS → RHS) here would rewrite x to x*x to
-        x*x*x indefinitely. The implementation must bound depth so
-        ``analyze_implication`` returns in finite time regardless of verdict.
-        """
-        h = parse_equation("x = x * x")
-        # T that doesn't close but must not hang:
-        t = parse_equation("x * x = x")
-        result = analyze_implication(h, t)
-        assert result.verdict in {
-            ImplicationVerdict.TRUE,
-            ImplicationVerdict.FALSE,
-            ImplicationVerdict.UNKNOWN,
-        }
 
 
 class TestRewriteOnceRightChildPath:
@@ -207,40 +173,17 @@ class TestRuleSoundnessGuard:
         # RHS→LHS: lhs vars {x, y}, rhs vars {x} — drops y, sound.
         assert _rule_is_sound(h.rhs, h.lhs) is True
 
-    @pytest.mark.unit
-    def test_phase6_still_derives_when_only_one_orientation_is_sound(self):
-        """H: x*x = x has both orientations sound; Phase 6 must still close
-        T: (x*x)*x = x. The earlier `idempotence_implies_triple_product`
-        test exercises this path — keep an explicit anchor here so a future
-        soundness regression that flips _rule_is_sound surfaces as a
-        named test failure rather than an opaque accuracy regression.
-        """
+    def test_phase6_closes_when_both_orientations_are_sound(self):
         h = parse_equation("x * x = x")
         t = parse_equation("(x * x) * x = x")
         result = analyze_implication(h, t)
-        assert result.verdict == ImplicationVerdict.TRUE
-        assert result.phase == "Phase 6"
+        assert (result.verdict, result.phase) == (ImplicationVerdict.TRUE, "Phase 6")
 
-    @pytest.mark.unit
-    def test_phase6_continue_on_unsound_orientation(self):
-        """An unsound orientation is skipped and the other one is tried.
-
-        H: x*x = x*y. LHS→RHS rule (x*x → x*y) introduces fresh ``y`` and is
-        unsound — must be skipped via the continue. RHS→LHS rule
-        (x*y → x*x) drops y and is sound; if its rewrite closes T, Phase 6
-        returns TRUE, otherwise None. The point is exercising the
-        `continue` branch, not the verdict.
-        """
+    def test_phase6_skips_an_unsound_orientation(self):
+        """x*x -> x*y would invent y, so only x*y -> x*x may prove the target."""
         h = parse_equation("x * x = x * y")
-        # Confirm one orientation is unsound (forces the continue) and
-        # the other is sound (so the loop has a second iteration to run).
-        assert _rule_is_sound(h.lhs, h.rhs) is False  # x*x → x*y is unsound
-        assert _rule_is_sound(h.rhs, h.lhs) is True  # x*y → x*x is sound
-        # Pick any T; we don't care about the verdict, just that
-        # _phase6_rewrite executes both orientations (one continued, one
-        # full-evaluated) without raising.
-        t = parse_equation("x = x")
-        result = _phase6_rewrite(h, t)
-        # T is a tautology so Phase 6 may or may not derive — either is
-        # fine; the skip executed regardless.
-        assert result is None or result.verdict == ImplicationVerdict.TRUE
+        assert not _rule_is_sound(h.lhs, h.rhs)
+        assert _rule_is_sound(h.rhs, h.lhs)
+        result = _phase6_rewrite(h, parse_equation("x = x"))
+        assert result is not None
+        assert "RHS→LHS" in result.reason

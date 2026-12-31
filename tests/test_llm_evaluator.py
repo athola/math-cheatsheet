@@ -1,7 +1,6 @@
 """Tests for llm_evaluator module.
 
-Tests the pure functions (parse_verdict, load_cheatsheet) without
-requiring API keys or network access.
+Every reply comes from a fake client, so no test needs a key or the network.
 """
 
 import json
@@ -361,8 +360,8 @@ class TestEvalCache:
             },
         )
         stats = cache.get_stats()
-        assert "total_cost_estimate_usd" in stats
-        assert stats["total_cost_estimate_usd"] > 0
+        # 1000 tokens at $4 and 500 at $20 per million
+        assert stats["total_cost_estimate_usd"] == pytest.approx(0.014)
 
     def test_save_creates_file(self, tmp_path: Path):
         """save() writes a valid JSON file."""
@@ -922,6 +921,17 @@ class TestMain:
         assert "Coverage: 1/2" in out
         assert "Accuracy: 100.00% (1/1)" in out
         assert json.loads(run_main.out.read_text())["api_errors"] == 1
+
+    def test_input_and_output_tokens_have_their_own_price(
+        self, run_main, monkeypatch, fake_sdk, capsys
+    ):
+        """Given two replies of 1000 tokens in and 500 out, When run, Then the cost is $0.028."""
+        reply = self._reply("VERDICT: TRUE")
+        reply.usage = SimpleNamespace(input_tokens=1000, output_tokens=500)
+        self._use_client(monkeypatch, fake_sdk, [reply] * 2)
+        llm_evaluator.main()
+        out = capsys.readouterr().out
+        assert "Tokens (this run): 2000 in + 1000 out (~$0.0280 at API prices)" in out
 
     def test_a_correct_false_counts_as_correct(self, run_main, monkeypatch, fake_sdk, capsys):
         """

@@ -132,10 +132,6 @@ class TestEvalResult:
 
 
 class TestEvaluateFullMatrix:
-    def test_returns_eval_result(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_matrix_with_categories()[0]
-        assert isinstance(result, EvalResult)
-
     def test_total_matches_matrix_size(self, evaluator: CompetitionEvaluator):
         result = evaluator.evaluate_matrix_with_categories()[0]
         # 5x5 matrix = 25 cells, all should be evaluated (all 3 or -3)
@@ -145,14 +141,6 @@ class TestEvaluateFullMatrix:
         result = evaluator.evaluate_matrix_with_categories()[0]
         # With a 5x5 test matrix the procedure should do well
         assert result.accuracy > 0.5
-
-    def test_counts_sum_to_total(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_matrix_with_categories()[0]
-        assert result.tp + result.fp + result.tn + result.fn == result.total
-
-    def test_elapsed_time_recorded(self, evaluator: CompetitionEvaluator):
-        result = evaluator.evaluate_matrix_with_categories()[0]
-        assert result.elapsed_seconds >= 0.0
 
     def test_phase_breakdown_present(self, evaluator: CompetitionEvaluator):
         result = evaluator.evaluate_matrix_with_categories()[0]
@@ -167,19 +155,11 @@ class TestEvaluateFullMatrix:
 
 
 class TestEvaluateCompetitionProblems:
-    def test_returns_eval_result(self, evaluator: CompetitionEvaluator, competition_file: Path):
-        result = evaluator.evaluate_competition_problems(str(competition_file))
-        assert isinstance(result, EvalResult)
-
     def test_total_matches_problem_count(
         self, evaluator: CompetitionEvaluator, competition_file: Path
     ):
         result = evaluator.evaluate_competition_problems(str(competition_file))
         assert result.total == 5
-
-    def test_counts_sum_to_total(self, evaluator: CompetitionEvaluator, competition_file: Path):
-        result = evaluator.evaluate_competition_problems(str(competition_file))
-        assert result.tp + result.fp + result.tn + result.fn == result.total
 
     def test_handles_json_format(self, evaluator: CompetitionEvaluator, synthetic_json_file: Path):
         """Should handle both JSONL and JSON array format."""

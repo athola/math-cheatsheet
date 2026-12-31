@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from implication_oracle import _ENCODING, ImplicationOracle, _EquivData
+from implication_oracle import _ENCODING, ImplicationOracle
 
 
 def _sha256_of(path: Path) -> str:
@@ -215,12 +215,6 @@ class TestConjValueHandling:
 class TestEquivalenceClass:
     """Test equivalence_class() method that groups equations by row profile."""
 
-    def test_self_is_same_class(self, oracle: ImplicationOracle):
-        """An equation is in the same class as itself."""
-        c1 = oracle.equivalence_class(1)
-        assert c1 is not None
-        assert c1 == oracle.equivalence_class(1)
-
     def test_distinct_profiles_different_classes(self, oracle: ImplicationOracle):
         """Equations with different row profiles get different class IDs."""
         # Eq1 (tautology), Eq2 (collapse), Eq3, Eq4 all have different rows
@@ -304,14 +298,6 @@ class TestEquivalenceClass:
         with pytest.raises(TypeError):
             classes[999] = frozenset({999})  # type: ignore[index]
 
-    def test_equivalence_classes_repeated_calls_return_consistent_state(
-        self, oracle: ImplicationOracle
-    ):
-        """Even after attempting mutation, repeated calls return the same data."""
-        first = {k: frozenset(v) for k, v in oracle.equivalence_classes.items()}
-        second = {k: frozenset(v) for k, v in oracle.equivalence_classes.items()}
-        assert first == second
-
 
 class TestVerifyDigestEarlyReturn:
     """``_verify_digest``'s
@@ -352,28 +338,6 @@ class TestAccuracyOfNoneSentinel:
             oracle._matrix[0, 0] = original_value
 
 
-class TestEquivDataNamedAccess:
-    """Feature: _equiv_data uses NamedTuple for self-documenting access (#53).
-
-    Transposing two positional dicts would return a frozenset where an int
-    is expected.
-    """
-
-    def test_equiv_data_has_named_fields(self, oracle: ImplicationOracle):
-        data = oracle._equiv_data  # cached_property
-        assert isinstance(data, _EquivData)
-        # Both names must be addressable; a transposition would surface
-        # immediately as a type/key mismatch.
-        assert isinstance(data.eq_to_class, dict)
-        assert isinstance(data.classes_by_id, dict)
-        # eq_to_class maps int → int (class id)
-        any_eq = next(iter(data.eq_to_class))
-        assert isinstance(data.eq_to_class[any_eq], int)
-        # classes_by_id maps int → frozenset[int]
-        any_cid = next(iter(data.classes_by_id))
-        assert isinstance(data.classes_by_id[any_cid], frozenset)
-
-
 class TestEncodingSingleSourceOfTruth:
     """Feature: _ENCODING drives both decode_truth and _VALID_VALUES (#53)."""
 
@@ -390,11 +354,6 @@ class TestEncodingSingleSourceOfTruth:
 
     def test_decode_truth_accepts_numpy_integers(self):
         assert ImplicationOracle.decode_truth(np.int8(-4)) is False
-
-    def test_valid_values_subset_of_encoding(self):
-        # Every value the validator accepts must have a known truth-mapping.
-        for v in ImplicationOracle._VALID_VALUES:
-            assert v in _ENCODING
 
 
 class TestShapeValidation:

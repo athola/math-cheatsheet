@@ -30,33 +30,6 @@ class TestPhaseOrderingInvariants:
         assert (result.verdict, result.phase) == (ImplicationVerdict.TRUE, "Phase 6")
 
     @pytest.mark.unit
-    def test_phase4_counterexample_runs_before_phase6_rewrite(self):
-        """Phase 4 (FALSE via concrete counterexample) must precede Phase 6.
-
-        Pair: commutativity ⇏ associativity. Phase 4's canonical CM
-        magma (commutative non-associative) is the correct witness.
-        Phase 6 must not try to rewrite its way to a false TRUE here
-        because commutativity oriented as a rewrite doesn't close
-        associativity.
-
-        If Phase 6 ever returns TRUE on this pair, either the rewrite
-        engine is unsound or Phase 4 was removed from the pipeline.
-        """
-        h = parse_equation("x * y = y * x")
-        t = parse_equation("(x * y) * z = x * (y * z)")
-        result = analyze_implication(h, t)
-        assert result.verdict == ImplicationVerdict.FALSE, (
-            f"Commutativity ⇏ associativity produced {result.verdict} at "
-            f"{result.phase} — Phase 4 counterexample must still fire."
-        )
-        # Phase 4/4b should win; Phase 6 must not.
-        assert result.phase != "Phase 6", (
-            f"Phase 6 claimed TRUE on a known-FALSE pair: {result.phase}. "
-            "Either the rewrite soundness filter is broken or Phase 4 was "
-            "reordered below Phase 6."
-        )
-
-    @pytest.mark.unit
     def test_phase1b_tautology_beats_everything(self):
         """A tautology target is settled before any search."""
         # Large H, trivial T.

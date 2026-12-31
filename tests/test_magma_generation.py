@@ -17,10 +17,6 @@ class TestGenerateAllMagmas:
         with pytest.raises(ValueError, match="too large"):
             generate_all_magmas(5)
 
-    def test_returns_tuple(self):
-        magmas = generate_all_magmas(2)
-        assert isinstance(magmas, tuple)
-
     def test_caching(self):
         """Second call should return same object (cached)."""
         result1 = generate_all_magmas(2)

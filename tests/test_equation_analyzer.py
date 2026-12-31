@@ -386,18 +386,14 @@ class TestImplicationAnalysis:
         assert result.verdict == ImplicationVerdict.FALSE
         assert result.counterexample is not None
 
-    @pytest.mark.unit
     def test_commutativity_does_not_imply_associativity(self):
-        """
-        Scenario: Commutativity does NOT imply associativity (Phase 4)
-        Given H=commutativity, T=associativity
-        When I analyze the implication
-        Then the verdict is FALSE with a counterexample
-        """
+        """The canonical magmas refute it, and the one returned is a real counterexample."""
         h = parse_equation("x * y = y * x")
         t = parse_equation("x * (y * z) = (x * y) * z")
         result = analyze_implication(h, t)
-        assert result.verdict == ImplicationVerdict.FALSE
+        assert (result.verdict, result.phase) == (ImplicationVerdict.FALSE, "Phase 4")
+        assert result.counterexample.satisfies(h)
+        assert not result.counterexample.satisfies(t)
 
     @pytest.mark.unit
     def test_left_absorption_implies_idempotency(self):
