@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from tla_bridge import TLAModelChecker
+from tla_model_checker import TLAModelChecker
 
 from data_models import Magma
 

@@ -206,7 +206,9 @@ Version 0.2.2 was never released, and its changes are included here.
 - `get_counterexample` in `tla_bridge` and its fixed table of examples
 - Code that only the tests used. The magma searches, `explore_magmas.py` and
   `search_counterexample` in `tla_bridge`, are now part of
-  `tests/test_magma_generation.py`. These are gone:
+  `tests/test_magma_generation.py`. `TLAModelChecker` is now in
+  `tests/tla_model_checker.py`; use `make tla-check` to run TLC. These are
+  gone:
   - `DecisionProcedure.evaluate` and `ImplicationOracle.accuracy_of`; use
     `make evaluate-matrix`, or
     `CompetitionEvaluator.evaluate_matrix_with_categories` in Python. Running
@@ -269,8 +271,6 @@ Version 0.2.2 was never released, and its changes are included here.
 - `counterexample_db` raises on an unreadable record and saves
   atomically. Before, it dropped the rest of the file and reported those
   implications as always true
-- `check_property` in `tla_bridge` raises when it cannot reach a verdict
-  instead of returning one
 - `generate_lean_proofs` proves that `x = x` does not imply a law, where it
   wrote a `sorry` stub. `analyze_implication` now returns the counterexample
   for these pairs

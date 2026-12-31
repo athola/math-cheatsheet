@@ -11,7 +11,7 @@ tla/
 │   ├── Size2Check.tla / .cfg        # Checked by TLC: all 16 size-2 magmas
 │   └── Magma.tla                    # Basic definitions and properties
 ├── Counterexamples/                 # Counterexample database (Python)
-└── python/                          # Magma search and TLC wrapper
+└── python/                          # Lists every small magma
 ```
 
 ## Prerequisites
@@ -40,16 +40,6 @@ java -cp ../tools/tla2tools.jar tlc2.TLC -config Size2Check.cfg Size2Check.tla
 `Size2Check.tla` states its facts in an `ASSUME`, which TLC evaluates before it
 explores any state. A false fact stops the run with an error. The invariant
 `TypeOK` is trivial and only gives TLC a behaviour to run.
-
-### From Python
-
-```python
-# With PYTHONPATH=src:tla/python, from the repository root
-from tla_bridge import TLAModelChecker
-
-checker = TLAModelChecker("tla/MagmaSpecifications")
-holds, trace = checker.check_property("Size2Check", "Size2Facts", {})
-```
 
 ## Modules
 
