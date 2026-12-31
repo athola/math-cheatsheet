@@ -124,6 +124,17 @@ class TestScannerCountsOnlyRealProofs:
         assert [d.name for d in scan_lean_declarations(tmp_path)] == ["quote", "a", "other"]
 
 
+class TestExcludedFolders:
+    @pytest.mark.unit
+    def test_a_parent_folder_named_like_an_excluded_one_is_scanned(self, tmp_path: Path):
+        """Only folders below the root count: a checkout may sit under ``build/``."""
+        root = tmp_path / "build" / "proj"
+        (root / ".lake").mkdir(parents=True)
+        (root / "Mine.lean").write_text("theorem mine : True := trivial\n", encoding="utf-8")
+        (root / ".lake" / "Dep.lean").write_text("theorem dep : True := trivial\n")
+        assert [d.name for d in scan_lean_declarations(root)] == ["mine"]
+
+
 class TestLeanScannerExtendedSyntax:
     """``_DECLARATION_RE`` previously required the keyword at line
     start, missing real-world Lean syntax: ``@[simp] theorem``, ``private``

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Literal
 
 from implication_oracle import ImplicationOracle
-from term import Term, canonical_var_op_sides, is_instance, op, parse_equation_terms, var
+from term import Term, forces_collapse, is_instance, op, parse_equation_terms, var
 
 __all__ = [
     "Term",
@@ -124,33 +124,12 @@ class ETPEquations:
         return sorted(self.equations.keys())
 
     def is_collapse_structural(self, eq_id: int) -> bool:
-        """Detect collapse equations from structure alone.
+        """Does the law's shape alone show that it forces ``|M| = 1``?
 
-        A collapse equation forces |M|=1. Key patterns:
-        - ``x = y`` (distinct vars equated directly).
-        - ``x = y ◇ z`` (or its mirror ``y ◇ z = x``) where the ``var``
-          side has no overlap with the ``op`` side's vars.
-
-        The definitive test: an equation is collapse iff it's satisfied
-        only by magmas of size 1. We check this against the oracle
-        externally; this method is a fast structural pre-filter.
+        See :func:`term.forces_collapse`. The oracle finds more collapse laws.
         """
         eq = self.equations[eq_id]
-
-        # Pattern 1: distinct vars equated directly (x = y).
-        if eq.lhs.is_var and eq.rhs.is_var and eq.lhs.name != eq.rhs.name:
-            return True
-
-        # Pattern 2: var = op (or op = var) with single op and ≥2 fresh
-        # variables on the op side. Canonicalise side roles first so the
-        # condition is written once.
-        var_side, op_side = canonical_var_op_sides(eq.lhs, eq.rhs)
-        if var_side is not None and op_side is not None:
-            new_vars = op_side.variables() - var_side.variables()
-            if len(new_vars) >= 2 and op_side.size() == 1:
-                return True
-
-        return False
+        return forces_collapse(eq.lhs, eq.rhs)
 
     def vars_in_target_not_in_hypothesis(self, h_id: int, t_id: int) -> frozenset[str]:
         """Variables in target equation not present in hypothesis."""
@@ -245,26 +224,3 @@ class ETPDataset:
             "classification_counts": dict(oracle_counts),
             "structural_counts": dict(structural_counts),
         }
-
-
-if __name__ == "__main__":
-    eqs = ETPEquations("research/data/etp/equations.txt")
-    print(f"Loaded {len(eqs)} equations")
-
-    # Show some examples
-    for i in [1, 2, 3, 4, 5, 6, 7, 43, 46, 4512]:
-        if i in eqs:
-            eq = eqs[i]
-            print(f"  E{i}: {eq.text}  (vars={eq.var_count} depth={eq.max_depth})")
-
-    # Count structural collapse detection
-    structural_collapse = sum(1 for i in eqs.ids() if eqs.is_collapse_structural(i))
-    print(f"\nStructural collapse detection: {structural_collapse}")
-
-    # Structural classification distribution
-    struct_classes: Counter[str] = Counter()
-    for eq_id in eqs.ids():
-        struct_classes[eqs.classify_structural(eq_id)] += 1
-    print("\nStructural classification:")
-    for cls, count in struct_classes.most_common():
-        print(f"  {cls}: {count}")

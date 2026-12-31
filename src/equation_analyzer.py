@@ -34,6 +34,7 @@ from term import (
     NodeType,
     Term,
     canonical_var_op_sides,
+    forces_collapse,
     is_instance,
     match_pattern,
     op,
@@ -222,7 +223,7 @@ def analyze_implication(h: Equation, t: Equation) -> AnalysisResult:
     if _is_tautology(t):
         return AnalysisResult(ImplicationVerdict.TRUE, "Phase 1b", "Target is tautology")
 
-    if _is_collapse(h):
+    if forces_collapse(h.lhs, h.rhs):
         return AnalysisResult(ImplicationVerdict.TRUE, "Phase 1c", "Hypothesis is collapse law")
 
     if _is_tautology(h):
@@ -292,20 +293,6 @@ def analyze_implication(h: Equation, t: Equation) -> AnalysisResult:
 def _is_tautology(eq: Equation) -> bool:
     """Check if both sides of the equation are structurally identical."""
     return eq.lhs == eq.rhs
-
-
-def _is_collapse(eq: Equation) -> bool:
-    """Check if the equation forces |M|=1 (singleton/collapse).
-
-    Covers both "x = y" and extended forms like "x = f(y,z,...)" where x
-    does not appear in f.  Proof: fix any p,q ∈ M; assign the "fresh"
-    variable to p and all others to q — the equation gives p = q.
-    """
-    if eq.lhs.node_type == NodeType.VAR and eq.lhs.name not in eq.rhs.variables():
-        return True
-    if eq.rhs.node_type == NodeType.VAR and eq.rhs.name not in eq.lhs.variables():
-        return True
-    return False
 
 
 # --- Phase 6 helpers: rewrite analysis ---

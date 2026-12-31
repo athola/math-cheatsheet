@@ -190,18 +190,9 @@ class TestETPLoaderErrorAggregation:
         assert len(loaded) == 2
 
 
-class TestETPCanonicalVarOpSidesMirror:
-    """Coverage: ``term.canonical_var_op_sides`` second branch (rhs is var,
-    lhs is op). Exercised via ``is_collapse_structural`` on a ``op = var``
-    shaped equation. The helper lives in
-    ``term``, not ``etp_equations`` (#63).
-    """
-
+class TestCollapseWithTheVariableOnTheRight:
     @pytest.mark.unit
     def test_collapse_structural_detects_op_equals_var_form(self, tmp_path):
-        # "y ◇ z = x" — RHS is var x, LHS is op y◇z. The mirror branch
-        # in canonical_var_op_sides returns (rhs, lhs) so the collapse
-        # detection runs.
         eq_path = tmp_path / "equations.txt"
         eq_path.write_text("y ◇ z = x\n", encoding="utf-8")
         loaded = ETPEquations(eq_path)
@@ -346,6 +337,16 @@ class TestETPClassifyStructural:
         assert etp.classify_structural(7) == "collapse"
 
     @pytest.mark.unit
+    def test_a_side_with_its_own_variable_collapses(self, etp):
+        """E6 is x = y ◇ y: fix the right side and every x equals it."""
+        assert etp.classify_structural(6) == "collapse"
+
+    @pytest.mark.unit
+    def test_collapse_count_matches_the_analyzer(self, etp):
+        """816 laws have a variable alone on one side and absent from the other."""
+        assert sum(etp.is_collapse_structural(i) for i in etp.ids()) == 816
+
+    @pytest.mark.unit
     def test_trivial_lhs(self, etp):
         """E3 (x = x ◇ x) has LHS as single var, not tautology/collapse."""
         cls = etp.classify_structural(3)
@@ -373,8 +374,7 @@ class TestETPClassifyStructural:
             counts[etp.classify_structural(eq_id)] += 1
         # There should be exactly 1 tautology (E1)
         assert counts["tautology"] == 1
-        # There should be at least a few collapse equations
-        assert counts["collapse"] >= 2
+        assert counts["collapse"] == 816
         # trivial_lhs is common (many equations are x = ...)
         assert counts["trivial_lhs"] > 0
         # balanced should be substantial

@@ -1,17 +1,7 @@
-"""Canonical Term AST and parser (issue #27).
+"""Terms of the free magma, their parser and the rules that need only terms.
 
-Replaces the independent Term/parser implementations that previously lived
-in ``equation_analyzer.py`` and ``etp_equations.py``. Those modules now
-re-export ``Term``, ``NodeType``, ``var``, ``op``, and the parser from
-here so that:
-
-- Bug fixes only need to be applied once.
-- There is a single authoritative definition of what a term *is*.
-- The domain-specific ``Equation`` wrappers (a frozen identity in
-  ``equation_analyzer``, a metadata-rich catalog entry in
-  ``etp_equations``, and a property-labelled ``Equation`` in
-  ``data_models``) stay where they belong — they compose over the
-  canonical ``Term`` rather than duplicating it.
+``equation_analyzer.Equation`` and ``etp_equations.Equation`` both wrap a pair
+of these terms, so a parser fix or a new structural rule belongs here.
 """
 
 from __future__ import annotations
@@ -175,13 +165,24 @@ def is_instance(h: tuple[Term, Term], t: tuple[Term, Term]) -> bool:
     return False
 
 
+def forces_collapse(lhs: Term, rhs: Term) -> bool:
+    """Does a variable stand alone on one side and not occur on the other?
+
+    Such a law holds only in a one-element magma: with the other side fixed,
+    every element equals it. The rule is sound but incomplete, since longer
+    laws can force the same thing without having this shape.
+    """
+    return any(
+        side.is_var and side.name not in other.variables()
+        for side, other in ((lhs, rhs), (rhs, lhs))
+    )
+
+
 # --- Parsing ---
 
 
 def _parse_expr(tokens: list[str], pos: int) -> tuple[Term, int]:
     """Parse ``primary (* primary)*`` with left-to-right associativity."""
-    if pos >= len(tokens):
-        raise ValueError("Unexpected end of expression")
     left, pos = _parse_primary(tokens, pos)
     while pos < len(tokens) and tokens[pos] == "*":
         right, pos = _parse_primary(tokens, pos + 1)
@@ -239,6 +240,7 @@ __all__ = [
     "var",
     "op",
     "canonical_var_op_sides",
+    "forces_collapse",
     "match_pattern",
     "is_instance",
     "parse_term",

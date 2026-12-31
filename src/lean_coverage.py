@@ -129,7 +129,7 @@ def scan_lean_declarations(
     """
     results: list[LeanDeclaration] = []
     for lean_file in sorted(root.rglob("*.lean")):
-        if any(part in exclude_dirs for part in lean_file.parts):
+        if any(part in exclude_dirs for part in lean_file.relative_to(root).parts):
             continue
         try:
             text = lean_file.read_text(encoding="utf-8")
