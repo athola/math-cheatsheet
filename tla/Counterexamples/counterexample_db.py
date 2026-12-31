@@ -100,15 +100,6 @@ class CounterexampleDatabase:
         indices = self._index.get((premise_id, conclusion_id), [])
         return [self.counterexamples[i] for i in indices]
 
-    def get_counterexamples_by_name(
-        self, equation_e1: str, equation_e2: str
-    ) -> List[Counterexample]:
-        """Legacy name-based lookup for backward compatibility."""
-        return [
-            c for c in self.counterexamples
-            if str(c.premise_id) == equation_e1 or str(c.conclusion_id) == equation_e2
-        ]
-
     def get_red_flags(
         self, premise_id: int, conclusion_id: int, threshold: float = 0.5
     ) -> Set[str]:
@@ -131,16 +122,9 @@ class CounterexampleDatabase:
     def get_implication_status(
         self, premise_id: int, conclusion_id: int
     ) -> str:
-        count = len(self.get_counterexamples(premise_id, conclusion_id))
-
-        if count == 0:
-            return "no_counterexample_recorded"
-        elif count > 100:
-            return "very_likely_false"
-        elif count > 10:
-            return "likely_false"
-        else:
-            return "sometimes_false"
+        if self.get_counterexamples(premise_id, conclusion_id):
+            return "refuted"
+        return "no_counterexample_recorded"
 
     def generate_cheatsheet_entry(
         self, premise_id: int, conclusion_id: int
@@ -163,12 +147,8 @@ class CounterexampleDatabase:
                 "No counterexample is recorded. That is not evidence that the"
                 " implication holds: search small magmas or prove it."
             )
-        elif status == "very_likely_false":
-            return f"Very unlikely to be true. Red flags: {', '.join(sorted(red_flags))}"
-        elif status == "likely_false":
-            return f"Unlikely to be true. Check for: {', '.join(sorted(red_flags))}"
-        else:
-            return "Needs further verification. Check small magmas first."
+        text = "False: a counterexample is recorded."
+        return f"{text} Red flags: {', '.join(sorted(red_flags))}" if red_flags else text
 
     def get_statistics(self) -> dict:
         total = len(self.counterexamples)

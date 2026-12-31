@@ -1,12 +1,7 @@
-"""Regression tests for experiments/validation/formal_validation.py.
+"""Tests for experiments/validation/formal_validation.py.
 
-``check_lean_proofs`` used to decide
-"Lean verified" via substring matching over raw ``.lean`` text, so the
-catalog data records in ``Implication.lean`` (plain String fields, not
-theorems) produced ``lean_verified: true`` for implications the project's
-own honesty table (docs/formal-verification-summary.md) says are NOT
-proven. The checker must instead consult an explicit allow-list of
-actually-proven theorems and verify the theorem exists in the cited file.
+A claim counts as verified only if an allow-listed theorem or TLC witness for it
+is still present in the cited file.
 """
 
 from __future__ import annotations
@@ -36,7 +31,6 @@ def _claim(fv, e1: str, e2: str, claim_type: str = "false_implication"):
         claim_type=claim_type,
         equation_e1=e1,
         equation_e2=e2,
-        confidence=0.9,
     )
 
 
@@ -164,7 +158,7 @@ def test_committed_report_is_current(fv, tmp_path: Path) -> None:
 class TestMain:
     """The command line, run on a copy so that the committed report is left alone."""
 
-    CHEATSHEET = "KNOWN FALSE IMPLICATIONS\n### Idempotence => Commutativity 80%\n"
+    CHEATSHEET = "### Medial ⇒ Associative: ✗ FALSE\n"
 
     @pytest.fixture
     def project(self, fv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -194,3 +188,21 @@ class TestMain:
         assert f"TLA+ verified: 0 ({percentage})" in out
         report = project / "experiments" / "validation" / "formal_validation_report.json"
         assert json.loads(report.read_text(encoding="utf-8"))["summary"]["not_verified"] == total
+
+
+def test_only_headings_with_a_verdict_are_claims(fv, tmp_path):
+    """Table rows, flowchart lines and summaries also contain ⇒ but claim nothing new."""
+    sheet = tmp_path / "cheatsheet" / "v1.txt"
+    sheet.parent.mkdir()
+    sheet.write_text(
+        "START: Evaluate E₁ ⇒ E₂\n"
+        "| Non-commutative | E₁ ⇒ commutativity likely FALSE | 95% |\n"
+        "### Associativity ⇒ Commutativity: ✗ FALSE\n"
+        "### Left Identity + Right Identity ⇒ Identity: ✓ TRUE\n",
+        encoding="utf-8",
+    )
+    claims = fv.FormalValidator(tmp_path).scan_cheatsheet_claims()
+    assert [(c.claim_type, c.equation_e1, c.equation_e2) for c in claims] == [
+        ("false_implication", "Associativity", "Commutativity"),
+        ("true_implication", "Left Identity + Right Identity", "Identity"),
+    ]

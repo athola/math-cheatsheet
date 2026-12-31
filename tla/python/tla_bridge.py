@@ -182,7 +182,6 @@ class TLAModelChecker:
 
     def __init__(self, tla_dir: str):
         self.tla_dir = tla_dir
-        self.tla_modules = ["Magma", "EquationChecking", "MagmaModel"]
 
     def _find_tla_tools(self) -> Path | None:
         """Locate tla2tools.jar in standard locations."""
@@ -287,15 +286,6 @@ class TLAModelChecker:
         if isinstance(value, int):
             return str(value)
         raise TypeError(f"TLC config files cannot express {value!r}")
-
-
-# Predefined counterexamples for common non-implications
-COUNTEREXAMPLES: dict[tuple[int, int], Magma] = {}
-
-
-def get_counterexample(premise_id: int, conclusion_id: int) -> Magma | None:
-    """Get known counterexample for implication premise_id => conclusion_id."""
-    return COUNTEREXAMPLES.get((premise_id, conclusion_id))
 
 
 if __name__ == "__main__":

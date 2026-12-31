@@ -23,7 +23,7 @@ if [ -f "$JAR_PATH" ]; then
         exit 0
     fi
     echo "ERROR: $JAR_PATH exists but TLC does not start." >&2
-    echo "Check that Java 11+ is installed; if it is, delete the jar and run this again." >&2
+    echo "Check that Java 17+ is installed; if it is, delete the jar and run this again." >&2
     exit 1
 fi
 
@@ -44,7 +44,7 @@ fi
 echo "Verifying download..."
 if ! runs_tlc "$PART_PATH"; then
     echo "ERROR: tla2tools.jar was downloaded but TLC does not start; not installing it." >&2
-    echo "Check that Java 11+ is installed and retry." >&2
+    echo "Check that Java 17+ is installed and retry." >&2
     exit 1
 fi
 mv "$PART_PATH" "$JAR_PATH"

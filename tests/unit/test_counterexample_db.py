@@ -158,7 +158,8 @@ def test_report_prints_the_cheatsheet_entry(run_main):
     entry = json.loads(out)
     assert code == 0
     assert entry["implication"] == "E43 => E4512"
-    assert entry["status"] == "sometimes_false"
+    assert entry["status"] == "refuted", "one counterexample settles the implication"
+    assert entry["recommendation"].startswith("False")
     assert entry["counterexample_count"] == 1
     assert entry["red_flags"] == ["non_associative"]
 
@@ -172,26 +173,6 @@ def test_stats_counts_records_pairs_and_flags(run_main):
         "unique_implications": 4,
         "red_flag_frequencies": {"non_associative": 4},
     }
-
-
-@pytest.mark.parametrize(
-    ("count", "status", "advice"),
-    [
-        (1, "sometimes_false", "Needs further verification"),
-        (10, "sometimes_false", "Needs further verification"),
-        (11, "likely_false", "Unlikely to be true"),
-        (100, "likely_false", "Unlikely to be true"),
-        (101, "very_likely_false", "Very unlikely to be true"),
-    ],
-)
-def test_status_follows_the_number_of_records(cdb, tmp_path, count, status, advice):
-    """Given n records of one pair, When reported, Then the status changes after 10 and 100."""
-    db = cdb.CounterexampleDatabase(tmp_path / "none.json")
-    for _ in range(count):
-        db.add(_counterexample(43))
-    entry = db.generate_cheatsheet_entry(43, 4512)
-    assert entry["status"] == status
-    assert entry["recommendation"].startswith(advice)
 
 
 def test_red_flags_are_listed_in_a_fixed_order(cdb, tmp_path):

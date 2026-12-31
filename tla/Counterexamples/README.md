@@ -8,14 +8,11 @@ empty, and records are added from Python.
 
 ```
 Counterexamples/
-├── CounterexampleExplorer.tla  # Sketch of the search in TLA+ (does not parse)
 ├── counterexample_db.py        # Database and command line
 └── README.md                   # This file
 ```
 
-`CounterexampleExplorer.tla` is a sketch, and its header lists the defects. The
-specification that TLC checks is `../MagmaSpecifications/Size2Check.tla`. To
-search for counterexamples, use `make find-counterexamples`.
+To search for counterexamples, use `make find-counterexamples`.
 
 ## Python Module: counterexample_db.py
 
@@ -103,24 +100,19 @@ implication.
 ```json
 {
   "implication": "E1 => E2",
-  "status": "very_likely_false | likely_false | sometimes_false | no_counterexample_recorded",
+  "status": "refuted | no_counterexample_recorded",
   "counterexample_count": 42,
   "red_flags": ["non_associative", "no_identity"],
-  "recommendation": "Very unlikely to be true. Red flags: non_associative, no_identity"
+  "recommendation": "False: a counterexample is recorded. Red flags: no_identity, non_associative"
 }
 ```
 
 ### Status Meanings
 
-One valid counterexample refutes an implication. The status only reflects how
-many are stored:
-
 | Status | Stored counterexamples |
 |--------|------------------------|
 | `no_counterexample_recorded` | None. This is not evidence that the implication holds |
-| `sometimes_false` | 1 to 10 |
-| `likely_false` | 11 to 100 |
-| `very_likely_false` | More than 100 |
+| `refuted` | One or more. A single valid counterexample is enough |
 
 The database does not check that a stored magma satisfies the premise and fails
 the conclusion.

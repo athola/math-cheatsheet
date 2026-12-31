@@ -2,11 +2,8 @@
 (*
   Genuinely TLC-checkable facts about size-2 magmas.
 
-  This is the ONE executable TLA+ artifact in this directory. Magma and
-  Invariants parse, but only define operators and are not checked by
-  anything. EquationChecking, MagmaModel, TEST_MODEL, InvariantCheck and
-  Counterexamples/CounterexampleExplorer are illustrative pseudo-specs
-  that SANY rejects -- see the header banner in each of those files.
+  This is the only module TLC runs. Magma.tla defines operators and has
+  no behaviour or facts of its own to check.
 
   Carrier S = {0, 1}. There are exactly 2^(2^2) = 16 binary operations
   on S. TLC enumerates all of them and evaluates the invariant

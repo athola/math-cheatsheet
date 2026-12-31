@@ -3,7 +3,7 @@
 Feature: TLA+ bridge utilities for equation evaluation and counterexample search
     As a competition evaluator
     I want Python functions that evaluate equations in magmas and search for counterexamples
-    So that the TLA+ bridge provides working utilities, not just stubs.
+    So that search results agree with the models TLC checks
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ import tla_bridge
 from tla_bridge import (
     TLAModelChecker,
     evaluate_equation,
-    get_counterexample,
     search_counterexample,
 )
 
@@ -416,42 +415,6 @@ class TestCheckPropertyWithRealTLC:
         table = Magma(size=2, operation=[[0, 1], [1, 0]]).to_tla()
         (tmp_path / "Table.tla").write_text(_TABLE_SPEC.format(table=table))
         assert checker.check_property("Table", "IsXor", {}) == (True, None)
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# get_counterexample / COUNTEREXAMPLES cache
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-class TestGetCounterexample:
-    """Feature: look up known counterexamples from the module-level cache."""
-
-    @pytest.mark.unit
-    def test_returns_none_when_pair_not_in_cache(self):
-        """
-        Scenario: No counterexample stored for this pair
-        Given COUNTEREXAMPLES has no entry for (99999, 99998)
-        When get_counterexample(99999, 99998) is called
-        Then None is returned
-        """
-        result = get_counterexample(99999, 99998)
-        assert result is None
-
-    @pytest.mark.unit
-    def test_returns_magma_from_populated_cache(self):
-        """
-        Scenario: Counterexample stored in cache is retrieved correctly
-        Given COUNTEREXAMPLES[(43, 4512)] is pre-populated with a known magma
-        When get_counterexample(43, 4512) is called
-        Then the stored magma is returned unchanged
-        """
-        magma = Magma(size=2, operation=[[0, 1], [0, 0]])
-        tla_bridge.COUNTEREXAMPLES[(43, 4512)] = magma
-        try:
-            result = get_counterexample(43, 4512)
-            assert result is magma
-        finally:
-            del tla_bridge.COUNTEREXAMPLES[(43, 4512)]
 
 
 @pytest.mark.unit

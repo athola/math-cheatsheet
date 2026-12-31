@@ -1,7 +1,7 @@
 # TLA+ Specifications for Magmas
 
 TLC checks one specification here, `Size2Check.tla`, which covers all 16 magmas
-of size 2. The other modules are operator libraries or sketches.
+of size 2. `Magma.tla` holds the shared definitions.
 
 ## Directory Structure
 
@@ -9,18 +9,10 @@ of size 2. The other modules are operator libraries or sketches.
 tla/
 ├── MagmaSpecifications/
 │   ├── Size2Check.tla / .cfg        # Checked by TLC: all 16 size-2 magmas
-│   ├── Magma.tla                    # Parses: basic definitions and properties
-│   ├── Invariants.tla               # Parses: invariants as operators
-│   ├── EquationChecking.tla / .cfg  # Sketch: term evaluation
-│   ├── MagmaModel.tla / .cfg        # Sketch: example magmas
-│   ├── InvariantCheck.tla           # Sketch: size-2 enumeration
-│   ├── TEST_MODEL.tla               # Sketch: test theorems
-│   └── MagmaProperties.cfg          # Sketch: not a valid TLC configuration
-├── Counterexamples/                 # Counterexample database (Python) and a sketch
+│   └── Magma.tla                    # Basic definitions and properties
+├── Counterexamples/                 # Counterexample database (Python)
 └── python/                          # Magma search and TLC wrapper
 ```
-
-SANY rejects the modules marked as sketches. The header of each one says why.
 
 ## Prerequisites
 
@@ -69,28 +61,6 @@ Operators for a carrier `S` and an operation `op`:
 - `LeftIdentity(e)` and `RightIdentity(e)`
 - `CayleyTable`: the operation table
 
-### EquationChecking.tla (sketch)
-
-Shows how terms could be evaluated in TLA+:
-
-- `Eval`: value of a term under an assignment
-- `EquationSatisfied(eqn)`: whether an equation holds for all assignments
-- `FindCounterexample(eqn)`: an assignment where the equation fails
-- `ImplicationHolds(E1, E2)`: whether E1 ⇒ E2 in the current magma
-
-Terms are nested sequences. `["x"]` is a variable and `["*", t1, t2]` is a
-product, so commutativity is written:
-
-```tla
-[["*", ["x"], ["y"]],
- ["*", ["y"], ["x"]]]
-```
-
-### MagmaModel.tla (sketch)
-
-Example magmas: `M2_XOR`, `M2_AND`, `M2_OR`, `M3_Z3`, `M4_Klein`,
-`NonAssociativeMagma` and `NonCommutativeMagma`.
-
 ## How Large a Magma Can Be Searched
 
 A carrier of size n has n^(n²) operations:
@@ -118,5 +88,4 @@ A carrier of size n has n^(n²) operations:
 
 ## Next Steps
 
-- [ ] Make the sketches parse, or remove them
 - [ ] Generate counterexamples into the database automatically

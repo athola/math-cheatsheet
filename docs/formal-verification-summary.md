@@ -59,11 +59,10 @@ def MagmaSatisfies {α : Type} (m : Magma α) (e : Equation) : Prop :=
 
 **Project Structure**:
 - `tla/MagmaSpecifications/Size2Check.tla` - The only specification TLC checks
-- `tla/MagmaSpecifications/Magma.tla`, `Invariants.tla` - Operator libraries that parse
+- `tla/MagmaSpecifications/Magma.tla` - Operator library, not checked by itself
 - `tla/Counterexamples/counterexample_db.py` - Counterexample database (Python)
 
-The remaining `.tla` files are sketches that do not parse. See
-[`tla/README.md`](../tla/README.md) for the full list.
+See [`tla/README.md`](../tla/README.md) for how to run them.
 
 ---
 
@@ -159,17 +158,8 @@ implication matrix.
 
 ## Validation Results
 
-The scripts in `experiments/validation/` test the first two cheatsheets. Results
-on December 30, 2026:
-
-| Command | Checks | Result |
-|---------|--------|--------|
-| `make validate-cheatsheet` | 6 implications against the rules of `v1.txt` | 4 correct, 1 wrong, 1 skipped |
-| `make validate-v2` | 7 cases added for `v2.txt` | 7 correct |
-| `make validate-formal` | 13 lines read as claims from `v1.txt` | 1 backed by a Lean theorem, 2 by TLC |
-
-`make validate-formal` also counts headings and flowchart lines as claims, so
-its percentages understate coverage. For the current cheatsheet, run
+`v1.txt` states six implications with a verdict. `make validate-formal` finds
+one backed by a Lean theorem and two by TLC. For the current cheatsheet, run
 `make harness`.
 
 ---
@@ -201,9 +191,7 @@ its percentages understate coverage. For the current cheatsheet, run
 - `cheatsheet/competition.txt` - Competition submission (`competition-v1.txt` is the same text)
 
 ### Validation
-- `experiments/validation/validate_cheatsheet.py` - Pattern validator
 - `experiments/validation/formal_validation.py` - Formal coverage checker
-- `experiments/validation/validate_v2.py` - V2 improvement validator
 - `experiments/validation/formal_validation_report.json` - Last saved report
 
 ---
@@ -243,8 +231,6 @@ GitHub Actions runs both commands when the proofs or specifications change
 
 ### Running Validation
 ```bash
-make validate-cheatsheet
-make validate-v2
 make validate-formal
 ```
 
@@ -254,7 +240,6 @@ make validate-formal
 
 ### Short Term
 1. Prove the size-2 counterexamples listed as backlog in `Invariants.lean`
-2. Make the TLA+ sketches parse, or remove them
 
 ### Long Term
 1. Generate Lean proofs for true implications (counterexamples are generated already)

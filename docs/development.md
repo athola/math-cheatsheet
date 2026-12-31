@@ -34,7 +34,7 @@ math-cheatsheet/
 ├── cheatsheet/           # Cheatsheet versions (v1 → final, competition)
 ├── scripts/              # CLI utilities, TLA+ automation, Lean scaffolding
 ├── docs/                 # Reference pages; archive/ holds planning records
-├── experiments/          # Validation scripts for the first cheatsheets
+├── experiments/          # Formal coverage of the first cheatsheet, old results
 ├── research/             # Domain research notes + ETP dataset
 └── Makefile              # Build, test, and validate targets
 ```

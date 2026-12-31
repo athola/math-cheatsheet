@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Run TLC model checker on all TLA+ modules and report results.
+"""Run TLC on Size2Check.tla, the one checkable module, and report the result.
 
 Usage:
     python scripts/run_tla_checks.py [--timeout SECONDS] [--verbose]
 
-Requires: Java 11+ and tla2tools.jar (run scripts/setup_tla_tools.sh first).
+Requires: Java 17+ and tla2tools.jar (run scripts/setup_tla_tools.sh first).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-TLCStatus = Literal["pass", "fail", "error", "skip", "unknown"]
+TLCStatus = Literal["pass", "fail", "error", "skip"]
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TLA_DIR = PROJECT_ROOT / "tla" / "MagmaSpecifications"

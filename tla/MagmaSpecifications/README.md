@@ -8,16 +8,7 @@ Run `make tla-check` from the repository root to check `Size2Check.tla`. See
 | File | Status | Contents |
 |------|--------|----------|
 | `Size2Check.tla` | Checked by TLC | Enumerates all 16 size-2 operations. Asserts how many are associative, commutative and idempotent, and that neither associativity nor idempotence implies commutativity |
-| `Magma.tla` | Parses | Magma structure, algebraic properties, Cayley table |
-| `Invariants.tla` | Parses | Invariants written as operators. Nothing checks them |
-| `EquationChecking.tla` | Sketch | Term evaluation, equation satisfaction, common laws |
-| `MagmaModel.tla` | Sketch | Example magmas of size 1 to 4 |
-| `InvariantCheck.tla` | Sketch | Size-2 enumeration written as theorems |
-| `TEST_MODEL.tla` | Sketch | Test cases written as theorems |
-| `MagmaProperties.cfg` | Sketch | Not a valid TLC configuration |
-
-SANY rejects the `.tla` sketches. Do not cite them as evidence that a result was
-model-checked.
+| `Magma.tla` | Parses, not checked by itself | Magma structure, algebraic properties, Cayley table |
 
 ## Use the TLA+ Toolbox
 

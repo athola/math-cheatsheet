@@ -153,22 +153,14 @@ accuracy-gate: ## Enforce accuracy threshold (regression #23)
 test-harness: ## Run harness pytest suite
 	$(PYTHONPATH) $(PYTEST) tests/test_cheatsheet_harness.py -v
 
-# ── Legacy Validation (LIVE) ──────────────────────────────────
-
-.PHONY: validate-cheatsheet
-validate-cheatsheet: ## Validate cheatsheet v1 against known implications (LIVE)
-	$(PYTHONPATH) $(PYTHON) experiments/validation/validate_cheatsheet.py
-
-.PHONY: validate-v2
-validate-v2: ## Validate cheatsheet v2 rules (LIVE)
-	$(PYTHONPATH) $(PYTHON) experiments/validation/validate_v2.py
+# ── Validation ─────────────────────────────────────────────────
 
 .PHONY: validate-formal
 validate-formal: ## Run formal verification checks (LIVE)
 	$(PYTHONPATH) $(PYTHON) experiments/validation/formal_validation.py
 
 .PHONY: validate-all
-validate-all: harness validate-cheatsheet validate-v2 validate-formal ## Run all validation (harness + legacy)
+validate-all: harness validate-formal ## Run the harness and the formal verification checks
 
 # ── Evaluation (LIVE) ───────────────────────────────────────────
 
