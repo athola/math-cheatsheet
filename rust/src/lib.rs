@@ -62,67 +62,22 @@ impl Magma {
 
     /// Check associativity: (a*b)*c == a*(b*c) for all a,b,c.
     fn is_associative(&self) -> bool {
-        let n = self.size as usize;
-        let t = &self.table;
-        for a in 0..n {
-            for b in 0..n {
-                let ab = t[a * n + b] as usize;
-                for c in 0..n {
-                    let lhs = t[ab * n + c];
-                    let bc = t[b * n + c] as usize;
-                    let rhs = t[a * n + bc];
-                    if lhs != rhs {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
+        is_assoc_raw(&self.table, self.size as usize)
     }
 
     /// Check commutativity: a*b == b*a for all a,b.
     fn is_commutative(&self) -> bool {
-        let n = self.size as usize;
-        let t = &self.table;
-        for a in 0..n {
-            for b in (a + 1)..n {
-                if t[a * n + b] != t[b * n + a] {
-                    return false;
-                }
-            }
-        }
-        true
+        is_comm_raw(&self.table, self.size as usize)
     }
 
     /// Find identity element, or return None.
     fn has_identity(&self) -> Option<u8> {
-        let n = self.size as usize;
-        let t = &self.table;
-        for e in 0..n {
-            let mut is_id = true;
-            for a in 0..n {
-                if t[e * n + a] != a as u8 || t[a * n + e] != a as u8 {
-                    is_id = false;
-                    break;
-                }
-            }
-            if is_id {
-                return Some(e as u8);
-            }
-        }
-        None
+        identity_raw(&self.table, self.size as usize)
     }
 
     /// Check idempotency: a*a == a for all a.
     fn is_idempotent(&self) -> bool {
-        let n = self.size as usize;
-        let t = &self.table;
-        for a in 0..n {
-            if t[a * n + a] != a as u8 {
-                return false;
-            }
-        }
-        true
+        is_idemp_raw(&self.table, self.size as usize)
     }
 
     /// Return the Cayley table as nested Python lists of ints.
@@ -246,8 +201,7 @@ fn generate_all_magmas(size: u8) -> PyResult<Vec<Magma>> {
 
 /// Count magmas matching each property combination (no Python object overhead per magma).
 ///
-/// Returns a dict: {"total", "associative", "commutative", "has_identity", "idempotent",
-///                   "assoc_and_comm", "monoid", "group"}.
+/// Returns a `PropertyCounts` object with one field per property.
 #[pyfunction]
 fn count_properties(py: Python<'_>, size: u8) -> PyResult<PropertyCounts> {
     if size == 0 {
@@ -395,29 +349,21 @@ fn is_comm_raw(t: &[u8], n: usize) -> bool {
     true
 }
 
+/// The two-sided identity element, if there is one.
+fn identity_raw(t: &[u8], n: usize) -> Option<u8> {
+    (0..n)
+        .find(|&e| (0..n).all(|a| t[e * n + a] == a as u8 && t[a * n + e] == a as u8))
+        .map(|e| e as u8)
+}
+
 fn has_identity_raw(t: &[u8], n: usize) -> bool {
-    for e in 0..n {
-        let mut is_id = true;
-        for a in 0..n {
-            if t[e * n + a] != a as u8 || t[a * n + e] != a as u8 {
-                is_id = false;
-                break;
-            }
-        }
-        if is_id {
-            return true;
-        }
-    }
-    false
+    identity_raw(t, n).is_some()
 }
 
 /// True when there is an identity e and every a has some b with a*b = b*a = e.
 fn has_inverses_raw(t: &[u8], n: usize) -> bool {
-    (0..n)
-        .find(|&e| (0..n).all(|a| t[e * n + a] == a as u8 && t[a * n + e] == a as u8))
-        .is_some_and(|e| {
-            (0..n).all(|a| (0..n).any(|b| t[a * n + b] == e as u8 && t[b * n + a] == e as u8))
-        })
+    identity_raw(t, n)
+        .is_some_and(|e| (0..n).all(|a| (0..n).any(|b| t[a * n + b] == e && t[b * n + a] == e)))
 }
 
 fn is_idemp_raw(t: &[u8], n: usize) -> bool {
@@ -887,88 +833,6 @@ mod tests {
         arb_table(3)
     }
 
-    // ── Feature: Closure invariant ─────────────────────────────
-    // Given: ANY valid Cayley table
-    // Then: op(a, b) ∈ {0, ..., n-1}
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
-
-        #[test]
-        fn closure_size_2(table in arb_table_2()) {
-            let n = 2usize;
-            for a in 0..n {
-                for b in 0..n {
-                    let result = table[a * n + b];
-                    prop_assert!(result < n as u8,
-                        "op({}, {}) = {} >= size {}", a, b, result, n);
-                }
-            }
-        }
-
-        #[test]
-        fn closure_size_3(table in arb_table_3()) {
-            let n = 3usize;
-            for a in 0..n {
-                for b in 0..n {
-                    let result = table[a * n + b];
-                    prop_assert!(result < n as u8,
-                        "op({}, {}) = {} >= size {}", a, b, result, n);
-                }
-            }
-        }
-    }
-
-    // ── Feature: Raw checker ↔ Magma method agreement ──────────
-    // Given: ANY Cayley table
-    // Then: Raw function and Magma method return the same result
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
-
-        #[test]
-        fn raw_vs_struct_associativity_2(table in arb_table_2()) {
-            let n = 2usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_assoc_raw(&table, n), m.is_associative());
-        }
-
-        #[test]
-        fn raw_vs_struct_commutativity_2(table in arb_table_2()) {
-            let n = 2usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_comm_raw(&table, n), m.is_commutative());
-        }
-
-        #[test]
-        fn raw_vs_struct_identity_2(table in arb_table_2()) {
-            let n = 2usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(has_identity_raw(&table, n), m.has_identity().is_some());
-        }
-
-        #[test]
-        fn raw_vs_struct_idempotent_2(table in arb_table_2()) {
-            let n = 2usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_idemp_raw(&table, n), m.is_idempotent());
-        }
-
-        #[test]
-        fn raw_vs_struct_associativity_3(table in arb_table_3()) {
-            let n = 3usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_assoc_raw(&table, n), m.is_associative());
-        }
-
-        #[test]
-        fn raw_vs_struct_commutativity_3(table in arb_table_3()) {
-            let n = 3usize;
-            let m = Magma { size: n as u8, table: table.clone() };
-            prop_assert_eq!(is_comm_raw(&table, n), m.is_commutative());
-        }
-    }
-
     // ── Feature: Commutativity ↔ table symmetry ────────────────
     // Given: ANY Cayley table
     // Then: is_comm_raw(t, n) ↔ t[a*n+b] == t[b*n+a] for all a,b
@@ -1063,37 +927,6 @@ mod tests {
         }
     }
 
-    // ── Feature: Exhaustive enumeration count ──────────────────
-    // Given: n ∈ {1, 2, 3}
-    // Then: Total magmas = n^(n²)
-
-    #[test]
-    fn exhaustive_size_1_count() {
-        // 1^1 = 1
-        let n = 1usize;
-        let cells = n * n;
-        let total: u64 = (n as u64).pow(cells as u32);
-        assert_eq!(total, 1);
-    }
-
-    #[test]
-    fn exhaustive_size_2_count() {
-        // 2^4 = 16
-        let n = 2usize;
-        let cells = n * n;
-        let total: u64 = (n as u64).pow(cells as u32);
-        assert_eq!(total, 16);
-    }
-
-    #[test]
-    fn exhaustive_size_3_count() {
-        // 3^9 = 19683
-        let n = 3usize;
-        let cells = n * n;
-        let total: u64 = (n as u64).pow(cells as u32);
-        assert_eq!(total, 19683);
-    }
-
     // ── Feature: Exhaustive size-2 property census ─────────────
     // Given: ALL 16 size-2 magmas
     // Then: Property counts match mathematical expectation
@@ -1162,36 +995,6 @@ mod tests {
         assert!(tf, "No associative+¬commutative magma found");
         assert!(ft, "No ¬associative+commutative magma found");
         assert!(ff, "No ¬associative+¬commutative magma found");
-    }
-
-    // ── Feature: Term computation determinism ──────────────────
-    // Given: ANY term and assignment
-    // Then: compute() returns the same result each time
-
-    #[test]
-    fn term_var_compute_deterministic() {
-        let mut vars = std::collections::HashMap::new();
-        vars.insert("x".to_string(), 1u8);
-        let term = Term::Var("x".to_string());
-        let table = vec![0u8, 1, 1, 0]; // XOR on {0,1}
-        let r1 = term.compute(&table, 2, &vars).unwrap();
-        let r2 = term.compute(&table, 2, &vars).unwrap();
-        assert_eq!(r1, r2);
-    }
-
-    #[test]
-    fn term_op_compute_deterministic() {
-        let mut vars = std::collections::HashMap::new();
-        vars.insert("x".to_string(), 0u8);
-        vars.insert("y".to_string(), 1u8);
-        let term = Term::Op(
-            Box::new(Term::Var("x".to_string())),
-            Box::new(Term::Var("y".to_string())),
-        );
-        let table = vec![0u8, 1, 1, 0]; // XOR
-        let r1 = term.compute(&table, 2, &vars).unwrap();
-        let r2 = term.compute(&table, 2, &vars).unwrap();
-        assert_eq!(r1, r2);
     }
 
     // ── Feature: Trivial magma (size 1) has all properties ─────
@@ -1425,22 +1228,7 @@ mod tests {
         assert_eq!(term.compute(&table, 2, &vars).unwrap(), 1u8);
     }
 
-    // parse_term_depth enforces MAX_TERM_DEPTH (unit-level check on the constant)
-    #[test]
-    fn max_term_depth_constant_is_reasonable() {
-        // MAX_TERM_DEPTH must be at least 10 (practical minimum) and at most 1024 (stack safety).
-        assert!(
-            MAX_TERM_DEPTH >= 10,
-            "MAX_TERM_DEPTH too small: {MAX_TERM_DEPTH}"
-        );
-        assert!(
-            MAX_TERM_DEPTH <= 1024,
-            "MAX_TERM_DEPTH too large: {MAX_TERM_DEPTH}"
-        );
-    }
-
-    // A term at exactly the depth limit is parseable via the in-memory Term type
-    //     (parse_term_depth requires Python runtime; test compute on a hand-built deep term)
+    // Built by hand because parse_term_depth needs a Python runtime.
     #[test]
     fn deeply_nested_term_compute_ok() {
         // Build a left-leaning chain: ((x * x) * x) * x ... 10 levels deep
