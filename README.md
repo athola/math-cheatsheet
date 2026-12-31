@@ -111,6 +111,12 @@ The 4,694 laws and the implications between them are the work of the
 under Apache-2.0. The upstream proofs remain authoritative. For discussion, see
 the [SAIR Foundation][sair] and its [Zulip community][zulip].
 
+## License
+
+[MIT](LICENSE). The equation list in `research/data/etp/` comes from the
+Equational Theories Project and stays under
+[Apache-2.0](research/data/etp/LICENSE), as does the summary of it in `data/`.
+
 [sair]: https://sair.foundation/
 [sair-challenge]: https://competition.sair.foundation/competitions/mathematics-distillation-challenge-equational-theories-stage1/overview
 [etp]: https://github.com/teorth/equational_theories

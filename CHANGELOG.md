@@ -34,6 +34,7 @@ All notable changes to this project will be documented in this file.
 - `src/completion.py`: a prover based on equational completion, used as
   phase `P5d-completion`. Without any labels from the matrix, agreement
   rises from about 81.0% to 99.98% of all pairs, with no false TRUE (#79)
+- MIT license. The bundled equation list keeps its Apache-2.0 license
 - `make` targets for commands that had none: `evaluate-matrix`,
   `evaluate-problems`, `evaluate-llm`, `analyze-errors`,
   `find-counterexamples` and `lean-coverage`. A test keeps the Makefile, its
