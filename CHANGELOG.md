@@ -14,6 +14,11 @@ Version 0.2.2 was never released, and its changes are included here.
   `counterexample_to_lean_theorem`
 - Remove `--cheatsheet` from calls to `competition_sim.py`
 - Add `--backend api` to keep `llm_evaluator` on `ANTHROPIC_API_KEY`
+- Use `make harness` in place of `make validate-cheatsheet` and
+  `make validate-v2`. `make generate-data` and `make parse-data` are gone
+- Install `pandas`, `networkx`, `openai` or Jupyter yourself if your own
+  scripts relied on this project to bring them in
+- Change code that uses anything listed under Removed below
 
 ### Added
 - SHA-256 checksum verification test coverage for ImplicationOracle:
@@ -85,8 +90,7 @@ Version 0.2.2 was never released, and its changes are included here.
 - Replies that are cut off or refused no longer count as answers, and the
   reply limit rose from 1,024 to 16,000 tokens to leave room for thinking
 - All dependencies updated. Minimum versions now match what is tested,
-  because `pip` ignores `uv.lock`. New majors: `anthropic` 2, `openai` 3,
-  `mypy` 2, PyO3 0.30, Lean and mathlib 4.37.1, and v7 of the checkout and
+  because `pip` ignores `uv.lock`. New majors: `anthropic` 2, `mypy` 2, PyO3 0.30, Lean and mathlib 4.37.1, and v7 of the checkout and
   setup-python actions. Rust 1.88 or newer is needed to run the Rust tests
 - CI installs the `llm` extra for the Python tests, so the error handling
   of `llm_evaluator` is checked against the real SDK
@@ -116,11 +120,10 @@ Version 0.2.2 was never released, and its changes are included here.
   and all pre-commit hooks, and checks the Lean proofs and TLA+
   specification when they change. Jobs have a time limit and read-only access
 - Changing `rust/Cargo.toml` runs the Rust tests in the pre-commit hook
-- `make` targets no longer overwrite committed files: `competition-sim`,
-  `generate-data` and `evaluate-llm` write to `build/`. `install-rust` works
+- `make` targets no longer overwrite committed files: `competition-sim`
+  and `evaluate-llm` write to `build/`. `install-rust` works
   without an activated virtual environment, `test-quick` leaves out the slow
-  tests, `demo-cheatsheet` runs the real compliance check, and `make help`
-  lists `validate-v2`. `evaluate-baseline` is gone, because the script it ran
+  tests, `demo-cheatsheet` runs the real compliance check. `evaluate-baseline` is gone, because the script it ran
   was deleted earlier
 - `competition_evaluator` scores the full matrix on all cores, in about two
   minutes on 16 cores. It skips a problem file that holds something else, such
@@ -158,8 +161,8 @@ Version 0.2.2 was never released, and its changes are included here.
 - `Magma.to_tla` (Python and Rust) emits a TLA+ function that TLC can
   read; a module that embeds it must `EXTENDS TLC`
 - `formal_validation.py` counts a claim as verified only when a named
-  theorem or a TLC check backs it: 1 of 13 for Lean and 2 of 13 for
-  TLA+, previously reported as 7 and 4
+  theorem or a TLC check backs it: 1 of 6 for Lean and 2 of 6 for TLA+.
+  It used to report 7 and 4 of 13, and gave the rest a made-up confidence
 
 - `check_accuracy_gate.py` also scores a seeded sample of the matrix,
   without giving the procedure any labels from the matrix, and
@@ -173,7 +176,13 @@ Version 0.2.2 was never released, and its changes are included here.
 - `parse_verdict` accepts markdown around the keyword, uses the last
   `VERDICT:` line, and rejects values such as `NOT TRUE`
 - `generate_lean_proofs.py` writes complete proofs to
-  `Counterexamples.lean` for false implications with a finite witness
+  `Counterexamples.lean` for false implications with a finite witness, and
+  counts the pairs it cannot prove. It no longer writes `sorry` stubs, which
+  Lean could not compile, and `--sample` is not cut to 2,450 pairs
+- `cheatsheet_harness` and `llm_evaluator` share one prompt
+- `counterexample_db` reports an implication as `refuted` or
+  `no_counterexample_recorded`. It used to say `always_true` for the second,
+  which no missing record can show
 - `download_etp_data.py` validates files before moving them into place,
   writes the `.sha256` sidecar and accepts `--force`
 - `make tla-check` runs `Size2Check`, the only module TLC can execute
@@ -190,8 +199,29 @@ Version 0.2.2 was never released, and its changes are included here.
 - The unused `compute_accuracy_metrics` and `find_property_correlations`
 - The unused `timeout_seconds` and `progress_callback` parameters of the
   counterexample generator
+- The synthetic data that stood in for the competition's before the real laws
+  were available: `research/data/original/`, `src/parsers.py`,
+  `generate_synthetic_data.py`, and `Property`, `Equation`, `Problem` and
+  `AlgebraicEquation` in `data_models`
+- `validate_cheatsheet.py` and `validate_v2.py`, which checked an older
+  cheatsheet; `make harness` checks the current one
+- `--mode compare` of `competition_evaluator`, `compare_versions`,
+  `ComparisonReport`, `evaluate_full_matrix` and `evaluate_by_category`. The
+  decision procedure does not read the cheatsheet, so every version scored
+  the same
+- The training-set options of `cheatsheet_harness`
+- `get_counterexample` in `tla_bridge` and its fixed table of examples
+- TLA+ modules that TLC could not check, and the Lean file `Implication.lean`,
+  which held no proofs
+- The dependencies `pandas`, `networkx` and `openai`, the `notebook` extra and
+  `.env.example`: no code used them
 
 ### Fixed
+- `analyze_implication` and `ETPEquations` use the same rule for laws that force
+  a single element. The second one found only 2 of the 816 laws this rule
+  covers. No verdict changes
+- `lean_coverage` skips `.lake` by its place inside the project, so a checkout
+  below a folder of that name is no longer reported as empty
 - `tokenize_equation` raises `ValueError` with the position of an
   unrecognised character, and reads `x1` as one variable. Previously
   both `"x * y"` and `"x1 * y"` produced `["x","*","y"]` (#54)
@@ -219,8 +249,6 @@ Version 0.2.2 was never released, and its changes are included here.
   already paid for
 - Problem files with a missing id or a non-boolean answer are rejected;
   the string `"FALSE"` used to count as true
-- `parse_equations` raises on a file in the wrong format instead of
-  returning nothing
 - `setup_tla_tools.sh` installs to the right directory and exits 1 when
   the jar does not verify
 - `lean_coverage` ignores commented-out theorems and counts an `axiom` as
@@ -236,7 +264,7 @@ Version 0.2.2 was never released, and its changes are included here.
   groups; it had stopped at 100 and always reported 0
 - `generate_lean_proofs` proves that `x = x` does not imply a law, where it
   wrote a `sorry` stub. `analyze_implication` now returns the counterexample
-  for these pairs. Four laws hold in every two-element magma and keep a stub
+  for these pairs
 - `counterexample_db` exits 2 on a wrong command line; it printed a message
   and exited 0. Red flags are listed in alphabetical order, so two reports
   can be compared
@@ -248,6 +276,7 @@ Version 0.2.2 was never released, and its changes are included here.
 - `formal_validation` no longer divides by zero when it finds no claims
 
 ### Refactored
+- Each Rust property check exists once; the `Magma` methods repeated the loops
 - `_detect_determined_operation` collapses four absorption branches via
   a canonical `(var_side, op_side)` ordering, which drops ~30 lines of
   duplicated AST-shape checks down to one shared shape match.

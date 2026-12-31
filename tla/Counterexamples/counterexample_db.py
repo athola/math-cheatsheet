@@ -10,7 +10,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Set
 
 # Requires PYTHONPATH=src:tla/python (set by Makefile)
 from data_models import Counterexample, Magma
@@ -23,13 +22,13 @@ class CounterexampleDatabase:
     instead of linear scan.
     """
 
-    def __init__(self, db_path: Optional[Path] = None):
+    def __init__(self, db_path: Path | None = None):
         if db_path is None:
             db_path = Path(__file__).parent / "counterexamples.json"
 
         self.db_path = db_path
-        self.counterexamples: List[Counterexample] = []
-        self._index: Dict[tuple, List[int]] = {}  # (premise_id, conclusion_id) -> [indices]
+        self.counterexamples: list[Counterexample] = []
+        self._index: dict[tuple, list[int]] = {}  # (premise_id, conclusion_id) -> [indices]
 
         if db_path.exists():
             self.load()
@@ -53,9 +52,9 @@ class CounterexampleDatabase:
         database would report refuted implications as unrefuted, and the
         next save() would overwrite the file with only what was read.
         """
-        loaded: List[Counterexample] = []
+        loaded: list[Counterexample] = []
         try:
-            with open(self.db_path, 'r') as f:
+            with open(self.db_path) as f:
                 data = json.load(f)
 
             for item in data:
@@ -96,19 +95,19 @@ class CounterexampleDatabase:
 
     def get_counterexamples(
         self, premise_id: int, conclusion_id: int
-    ) -> List[Counterexample]:
+    ) -> list[Counterexample]:
         indices = self._index.get((premise_id, conclusion_id), [])
         return [self.counterexamples[i] for i in indices]
 
     def get_red_flags(
         self, premise_id: int, conclusion_id: int, threshold: float = 0.5
-    ) -> Set[str]:
+    ) -> set[str]:
         counterexamples = self.get_counterexamples(premise_id, conclusion_id)
 
         if not counterexamples:
             return set()
 
-        flag_counts: Dict[str, int] = {}
+        flag_counts: dict[str, int] = {}
         for c in counterexamples:
             for flag in c.red_flags:
                 flag_counts[flag] = flag_counts.get(flag, 0) + 1
@@ -141,7 +140,7 @@ class CounterexampleDatabase:
             "recommendation": self._get_recommendation(status, red_flags)
         }
 
-    def _get_recommendation(self, status: str, red_flags: Set[str]) -> str:
+    def _get_recommendation(self, status: str, red_flags: set[str]) -> str:
         if status == "no_counterexample_recorded":
             return (
                 "No counterexample is recorded. That is not evidence that the"
@@ -156,7 +155,7 @@ class CounterexampleDatabase:
             (c.premise_id, c.conclusion_id)
             for c in self.counterexamples
         )
-        flag_counts: Dict[str, int] = {}
+        flag_counts: dict[str, int] = {}
         for c in self.counterexamples:
             for flag in c.red_flags:
                 flag_counts[flag] = flag_counts.get(flag, 0) + 1
