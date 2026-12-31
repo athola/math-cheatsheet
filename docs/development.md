@@ -33,7 +33,7 @@ math-cheatsheet/
 ├── tests/                # pytest suite
 ├── cheatsheet/           # Cheatsheet versions (v1 → final, competition)
 ├── scripts/              # CLI utilities, TLA+ automation, Lean scaffolding
-├── docs/                 # Specification and analysis
+├── docs/                 # Reference pages; archive/ holds planning records
 ├── experiments/          # Validation scripts for the first cheatsheets
 ├── research/             # Domain research notes + ETP dataset
 └── Makefile              # Build, test, and validate targets

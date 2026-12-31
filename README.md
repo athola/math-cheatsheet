@@ -75,7 +75,7 @@ the known answers, so the second figure is the fairer one.
 | `make evaluate-matrix` | Scores the procedure on all 22 million pairs | matrix |
 | `make evaluate-llm` | Asks Claude 10 questions, on your Claude plan | matrix, Claude Code |
 | `make test-rust` | Tests the Rust search | Rust 1.88+ |
-| `make lean-check` | Checks the Lean proofs | Lean (`elan`) |
+| `make lean-check` | Checks the Lean proofs | Lean, mathlib ([setup](lean/README.md#check-the-proofs)) |
 | `make tla-check` | Model-checks all size-2 magmas | Java 17+, `make tla-setup` |
 | `make check` | Runs lint, type checks, Python and Rust tests | Rust 1.88+ |
 

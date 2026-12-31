@@ -37,6 +37,9 @@ on 16 cores. The result is stored in `~/.cache/math-cheatsheet` (or under
 change to the laws or the prover starts over. The files are safe to
 delete.
 
+The structural analysis tries all size-2 magmas and a few larger ones. The
+exhaustive search behind `make find-counterexamples` is separate.
+
 ## Accuracy
 
 The [Status table](../README.md#status) gives two figures, with and
