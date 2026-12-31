@@ -268,6 +268,8 @@ All notable changes to this project will be documented in this file.
   specification, and the theorems in `lean/`. They quoted code that did
   not exist, coverage figures and red-flag percentages with no source
 - `lean/README.md` explains the modules and how to check the proofs
+- The README is an introduction and an index. The details moved to
+  `docs/decision-procedure.md` and `docs/development.md`
 - The planning documents from March 2026 are marked as historical and moved
   to `docs/archive/`, and their wrong file names and matrix statistics are
   corrected. Git ignores new files in that folder

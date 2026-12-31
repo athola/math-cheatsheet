@@ -37,7 +37,7 @@ decision procedure. They do not measure an LLM reading the cheatsheet.
 
 ### 4. Key stats
 - Collapse equations: 1496 / 4694 (31.9%)
-- Decision procedure phases: listed in the README under "Decision Procedure"
+- Decision procedure phases: listed in `docs/decision-procedure.md`
 - Stage 1 deadline: April 20, 2026
 
 ### 5. Remaining improvements
