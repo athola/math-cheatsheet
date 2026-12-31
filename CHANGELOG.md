@@ -180,9 +180,9 @@ Version 0.2.2 was never released, and its changes are included here.
   counts the pairs it cannot prove. It no longer writes `sorry` stubs, which
   Lean could not compile, and `--sample` is not cut to 2,450 pairs
 - `cheatsheet_harness` and `llm_evaluator` share one prompt
-- `counterexample_db` reports an implication as `refuted` or
-  `no_counterexample_recorded`. It used to say `always_true` for the second,
-  which no missing record can show
+- `counterexample_db` calls an implication with a counterexample `refuted`. It
+  used to say `sometimes_false`, `likely_false` or `very_likely_false`,
+  depending on how many it had, but one is a disproof
 - `download_etp_data.py` validates files before moving them into place,
   writes the `.sha256` sidecar and accepts `--force`
 - `make tla-check` runs `Size2Check`, the only module TLC can execute
