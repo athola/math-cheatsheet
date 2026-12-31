@@ -137,10 +137,11 @@ class TestEvaluateFullMatrix:
         # 5x5 matrix = 25 cells, all should be evaluated (all 3 or -3)
         assert result.total == 25
 
-    def test_accuracy_is_reasonable(self, evaluator: CompetitionEvaluator):
+    def test_counts_match_the_fixture_matrix(self, evaluator: CompetitionEvaluator):
         result = evaluator.evaluate_matrix_with_categories()[0]
-        # With a 5x5 test matrix the procedure should do well
-        assert result.accuracy > 0.5
+        # The two false positives are E5 => E3 and E5 => E4, which are true: the
+        # fixture's row 5 is deliberately wrong.
+        assert (result.tp, result.fp, result.tn, result.fn) == (13, 2, 10, 0)
 
     def test_phase_breakdown_present(self, evaluator: CompetitionEvaluator):
         result = evaluator.evaluate_matrix_with_categories()[0]
@@ -173,13 +174,6 @@ class TestEvaluateCompetitionProblems:
 
 
 class TestEvaluateByCategory:
-    def test_returns_dict_of_eval_results(self, evaluator: CompetitionEvaluator):
-        categories = evaluator.evaluate_matrix_with_categories()[1]
-        assert isinstance(categories, dict)
-        for key, val in categories.items():
-            assert isinstance(key, str)
-            assert isinstance(val, EvalResult)
-
     def test_categories_cover_all_pairs(self, evaluator: CompetitionEvaluator):
         categories = evaluator.evaluate_matrix_with_categories()[1]
         total = sum(er.total for er in categories.values())

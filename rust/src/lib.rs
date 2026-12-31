@@ -914,16 +914,14 @@ mod tests {
         #[test]
         fn identity_unique_3(table in arb_table_3()) {
             let n = 3usize;
-            let mut count = 0u8;
-            for e in 0..n {
-                let is_id = (0..n).all(|a|
+            let identities: Vec<u8> = (0..n)
+                .filter(|&e| (0..n).all(|a|
                     table[e * n + a] == a as u8 && table[a * n + e] == a as u8
-                );
-                if is_id {
-                    count += 1;
-                }
-            }
-            prop_assert!(count <= 1, "Found {} identities", count);
+                ))
+                .map(|e| e as u8)
+                .collect();
+            prop_assert!(identities.len() <= 1, "Multiple identities: {:?}", identities);
+            prop_assert_eq!(identity_raw(&table, n), identities.first().copied());
         }
     }
 

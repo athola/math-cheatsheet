@@ -228,10 +228,10 @@ class TestStructureValidation:
         Scenario: Missing file produces warnings
         Given a nonexistent path
         When I validate structure
-        Then warnings should be non-empty
+        Then the warning says that the file was not found
         """
         result = validate_structure(tmp_path / "nope.txt")
-        assert len(result.warnings) > 0
+        assert "not found" in result.warnings[0].lower()
 
 
 class TestAccuracyValidation:
@@ -297,10 +297,11 @@ class TestAccuracyValidation:
         Scenario: Accuracy results break down by phase
         Given the known-answer problem set
         When I run accuracy validation
-        Then by_phase should contain entries
+        Then every scored problem is counted in one phase
         """
         result = validate_accuracy()
-        assert len(result.by_phase) > 0, "by_phase should be populated"
+        counted = sum(n for phase in result.by_phase.values() for n in phase.values())
+        assert counted == result.correct + result.incorrect > 0
 
     @pytest.mark.unit
     def test_reflexive_always_true(self):
